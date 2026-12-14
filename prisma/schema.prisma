@@ -1,0 +1,714 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  ADMIN
+  EMPLOYEE
+}
+
+enum AdminAccessMode {
+  FULL
+  SCOPED
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  HALF_DAY
+  ON_LEAVE
+}
+
+enum LeaveRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum StorageDriver {
+  LOCAL
+  S3
+}
+
+enum DeductionCalculationType {
+  FIXED
+  PERCENTAGE_OF_BASIC
+  PERCENTAGE_OF_GROSS
+  PER_UNPAID_DAY
+  PER_LATE_INSTANCE
+}
+
+enum PayrollStatus {
+  DRAFT
+  PROCESSED
+  APPROVED
+  PAID
+}
+
+model Company {
+  id                        String                     @id @default(uuid()) @db.Uuid
+  name                      String
+  address                   String
+  gstNumber                 String                     @unique @map("gst_number")
+  contactNumber             String                     @map("contact_number")
+  email                     String
+  createdAt                 DateTime                   @default(now()) @map("created_at")
+  updatedAt                 DateTime                   @updatedAt @map("updated_at")
+  users                     User[]
+  departments               Department[]
+  employees                 Employee[]
+  employeeSequence          EmployeeSequence?
+  modules                   Module[]
+  roles                     Role[]
+  rolePermissions           RolePermission[]
+  employeeDepartments       EmployeeDepartment[]
+  userDepartmentRoles       UserDepartmentRole[]
+  userDepartmentPermissions UserDepartmentPermission[]
+  hrSettings                HrSettings?
+  attendanceRecords         AttendanceRecord[]
+  leaveTypes                LeaveType[]
+  leaveBalances             LeaveBalance[]
+  leaveRequests             LeaveRequest[]
+  documentCategories        DocumentCategory[]
+  employeeDocuments         EmployeeDocument[]
+  payrollDeductionRules     PayrollDeductionRule[]
+  salaryStructures          SalaryStructure[]
+  payrollRuns               PayrollRun[]
+  payrollRecords            PayrollRecord[]
+
+  @@map("companies")
+}
+
+model User {
+  id                        String          @id @default(uuid()) @db.Uuid
+  companyId                 String          @map("company_id") @db.Uuid
+  company                   Company         @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  role                      UserRole
+  adminAccessMode           AdminAccessMode @default(FULL) @map("admin_access_mode")
+  name                      String
+  email                     String          @unique
+  mobileNumber              String          @unique @map("mobile_number")
+  address                   String?
+  passwordHash              String          @map("password_hash")
+  mustChangePassword        Boolean         @default(true) @map("must_change_password")
+  mfaEnabled                Boolean         @default(false) @map("mfa_enabled")
+  mfaSecretEncrypted        String?         @map("mfa_secret_encrypted")
+  mfaPendingSecretEncrypted String?         @map("mfa_pending_secret_encrypted")
+  isActive                  Boolean         @default(true) @map("is_active")
+  lastLoginAt               DateTime?       @map("last_login_at")
+  createdById               String?         @map("created_by_id") @db.Uuid
+  createdBy                 User?           @relation("UserCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById               String?         @map("updated_by_id") @db.Uuid
+  updatedBy                 User?           @relation("UserUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt                 DateTime        @default(now()) @map("created_at")
+  updatedAt                 DateTime        @updatedAt @map("updated_at")
+
+  createdUsers                User[]                     @relation("UserCreator")
+  updatedUsers                User[]                     @relation("UserUpdater")
+  employee                    Employee?                  @relation("EmployeeUser")
+  createdDepartments          Department[]               @relation("DepartmentCreator")
+  updatedDepartments          Department[]               @relation("DepartmentUpdater")
+  createdEmployees            Employee[]                 @relation("EmployeeCreator")
+  updatedEmployees            Employee[]                 @relation("EmployeeUpdater")
+  createdModules              Module[]                   @relation("ModuleCreator")
+  updatedModules              Module[]                   @relation("ModuleUpdater")
+  createdRoles                Role[]                     @relation("RoleCreator")
+  updatedRoles                Role[]                     @relation("RoleUpdater")
+  createdRolePermissions      RolePermission[]           @relation("RolePermissionCreator")
+  updatedRolePermissions      RolePermission[]           @relation("RolePermissionUpdater")
+  assignedEmployeeDepartments EmployeeDepartment[]       @relation("EmployeeDeptAssigner")
+  departmentRoles             UserDepartmentRole[]       @relation("UserDeptRoleTarget")
+  assignedDepartmentRoles     UserDepartmentRole[]       @relation("UserDeptRoleAssigner")
+  departmentPermissions       UserDepartmentPermission[] @relation("UserDeptPermTarget")
+  assignedDepartmentPerms     UserDepartmentPermission[] @relation("UserDeptPermAssigner")
+  otpCodes                    OtpCode[]
+  auditLogs                   AuditLog[]                 @relation("AuditActor")
+  correctedAttendanceRecords  AttendanceRecord[]         @relation("AttendanceCorrector")
+  createdLeaveTypes           LeaveType[]                @relation("LeaveTypeCreator")
+  updatedLeaveTypes           LeaveType[]                @relation("LeaveTypeUpdater")
+  reviewedLeaveRequests       LeaveRequest[]             @relation("LeaveReviewer")
+  createdLeaveRequests        LeaveRequest[]             @relation("LeaveRequestCreator")
+  createdDocumentCategories   DocumentCategory[]         @relation("DocCategoryCreator")
+  updatedDocumentCategories   DocumentCategory[]         @relation("DocCategoryUpdater")
+  uploadedEmployeeDocuments   EmployeeDocument[]         @relation("EmployeeDocUploader")
+  updatedEmployeeDocuments    EmployeeDocument[]         @relation("EmployeeDocUpdater")
+  createdDeductionRules       PayrollDeductionRule[]     @relation("DeductionRuleCreator")
+  updatedDeductionRules       PayrollDeductionRule[]     @relation("DeductionRuleUpdater")
+  createdSalaryStructures     SalaryStructure[]          @relation("SalaryStructureCreator")
+  updatedSalaryStructures     SalaryStructure[]          @relation("SalaryStructureUpdater")
+  processedPayrollRuns        PayrollRun[]               @relation("PayrollRunProcessor")
+  approvedPayrollRuns         PayrollRun[]               @relation("PayrollRunApprover")
+  paidPayrollRuns             PayrollRun[]               @relation("PayrollRunPayer")
+  processedPayrollRecords     PayrollRecord[]            @relation("PayrollRecordProcessor")
+  approvedPayrollRecords      PayrollRecord[]            @relation("PayrollRecordApprover")
+  paidPayrollRecords          PayrollRecord[]            @relation("PayrollRecordPayer")
+
+  @@index([companyId, role])
+  @@map("users")
+}
+
+model Department {
+  id                        String                     @id @default(uuid()) @db.Uuid
+  companyId                 String                     @map("company_id") @db.Uuid
+  company                   Company                    @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  name                      String
+  code                      String?
+  description               String?
+  isActive                  Boolean                    @default(true) @map("is_active")
+  createdById               String?                    @map("created_by_id") @db.Uuid
+  createdBy                 User?                      @relation("DepartmentCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById               String?                    @map("updated_by_id") @db.Uuid
+  updatedBy                 User?                      @relation("DepartmentUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt                 DateTime                   @default(now()) @map("created_at")
+  updatedAt                 DateTime                   @updatedAt @map("updated_at")
+  employees                 Employee[]
+  employeeDepartments       EmployeeDepartment[]
+  roles                     Role[]
+  rolePermissions           RolePermission[]
+  userDepartmentRoles       UserDepartmentRole[]
+  userDepartmentPermissions UserDepartmentPermission[]
+  attendanceRecords         AttendanceRecord[]
+  leaveRequests             LeaveRequest[]
+  payrollRuns               PayrollRun[]
+  payrollRecords            PayrollRecord[]
+
+  @@index([companyId, isActive])
+  @@map("departments")
+}
+
+model Employee {
+  id                  String               @id @default(uuid()) @db.Uuid
+  companyId           String               @map("company_id") @db.Uuid
+  company             Company              @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  userId              String               @unique @map("user_id") @db.Uuid
+  user                User                 @relation("EmployeeUser", fields: [userId], references: [id], onDelete: Cascade)
+  departmentId        String               @map("department_id") @db.Uuid
+  department          Department           @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  employeeCode        String               @map("employee_code")
+  designation         String
+  bloodGroup          String               @map("blood_group")
+  photoUrl            String?              @map("photo_url")
+  joiningDate         DateTime             @default(now()) @map("joining_date")
+  createdById         String?              @map("created_by_id") @db.Uuid
+  createdBy           User?                @relation("EmployeeCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById         String?              @map("updated_by_id") @db.Uuid
+  updatedBy           User?                @relation("EmployeeUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt           DateTime             @default(now()) @map("created_at")
+  updatedAt           DateTime             @updatedAt @map("updated_at")
+  employeeDepartments EmployeeDepartment[]
+  attendanceRecords   AttendanceRecord[]
+  leaveBalances       LeaveBalance[]
+  leaveRequests       LeaveRequest[]
+  documents           EmployeeDocument[]
+  salaryStructure     SalaryStructure?
+  payrollRecords      PayrollRecord[]
+
+  @@unique([companyId, employeeCode])
+  @@index([companyId, departmentId])
+  @@map("employees")
+}
+
+model Module {
+  id                        String                     @id @default(uuid()) @db.Uuid
+  companyId                 String                     @map("company_id") @db.Uuid
+  company                   Company                    @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  code                      String
+  name                      String
+  description               String?
+  isActive                  Boolean                    @default(true) @map("is_active")
+  createdById               String?                    @map("created_by_id") @db.Uuid
+  createdBy                 User?                      @relation("ModuleCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById               String?                    @map("updated_by_id") @db.Uuid
+  updatedBy                 User?                      @relation("ModuleUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt                 DateTime                   @default(now()) @map("created_at")
+  updatedAt                 DateTime                   @updatedAt @map("updated_at")
+  rolePermissions           RolePermission[]
+  userDepartmentPermissions UserDepartmentPermission[]
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive])
+  @@map("modules")
+}
+
+model Role {
+  id                  String               @id @default(uuid()) @db.Uuid
+  companyId           String               @map("company_id") @db.Uuid
+  company             Company              @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  departmentId        String?              @map("department_id") @db.Uuid
+  department          Department?          @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  name                String
+  code                String?
+  description         String?
+  isActive            Boolean              @default(true) @map("is_active")
+  createdById         String?              @map("created_by_id") @db.Uuid
+  createdBy           User?                @relation("RoleCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById         String?              @map("updated_by_id") @db.Uuid
+  updatedBy           User?                @relation("RoleUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt           DateTime             @default(now()) @map("created_at")
+  updatedAt           DateTime             @updatedAt @map("updated_at")
+  permissions         RolePermission[]
+  userDepartmentRoles UserDepartmentRole[]
+
+  @@index([companyId, isActive])
+  @@index([companyId, departmentId])
+  @@map("roles")
+}
+
+model RolePermission {
+  id           String      @id @default(uuid()) @db.Uuid
+  companyId    String      @map("company_id") @db.Uuid
+  company      Company     @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  roleId       String      @map("role_id") @db.Uuid
+  role         Role        @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  departmentId String?     @map("department_id") @db.Uuid
+  department   Department? @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  moduleId     String      @map("module_id") @db.Uuid
+  module       Module      @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  canRead      Boolean     @default(false) @map("can_read")
+  canWrite     Boolean     @default(false) @map("can_write")
+  canEdit      Boolean     @default(false) @map("can_edit")
+  canDelete    Boolean     @default(false) @map("can_delete")
+  canApprove   Boolean     @default(false) @map("can_approve")
+  canExport    Boolean     @default(false) @map("can_export")
+  createdById  String?     @map("created_by_id") @db.Uuid
+  createdBy    User?       @relation("RolePermissionCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById  String?     @map("updated_by_id") @db.Uuid
+  updatedBy    User?       @relation("RolePermissionUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime    @default(now()) @map("created_at")
+  updatedAt    DateTime    @updatedAt @map("updated_at")
+
+  @@index([companyId, roleId])
+  @@index([roleId, departmentId, moduleId])
+  @@map("role_permissions")
+}
+
+model EmployeeDepartment {
+  id           String     @id @default(uuid()) @db.Uuid
+  companyId    String     @map("company_id") @db.Uuid
+  company      Company    @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  employeeId   String     @map("employee_id") @db.Uuid
+  employee     Employee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  departmentId String     @map("department_id") @db.Uuid
+  department   Department @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  isPrimary    Boolean    @default(false) @map("is_primary")
+  assignedById String?    @map("assigned_by_id") @db.Uuid
+  assignedBy   User?      @relation("EmployeeDeptAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+
+  @@unique([employeeId, departmentId])
+  @@index([companyId, departmentId])
+  @@map("employee_departments")
+}
+
+model UserDepartmentRole {
+  id           String     @id @default(uuid()) @db.Uuid
+  companyId    String     @map("company_id") @db.Uuid
+  company      Company    @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  userId       String     @map("user_id") @db.Uuid
+  user         User       @relation("UserDeptRoleTarget", fields: [userId], references: [id], onDelete: Cascade)
+  departmentId String     @map("department_id") @db.Uuid
+  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  roleId       String     @map("role_id") @db.Uuid
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  assignedById String?    @map("assigned_by_id") @db.Uuid
+  assignedBy   User?      @relation("UserDeptRoleAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+
+  @@unique([userId, departmentId, roleId])
+  @@index([companyId, userId, departmentId])
+  @@map("user_department_roles")
+}
+
+model UserDepartmentPermission {
+  id           String     @id @default(uuid()) @db.Uuid
+  companyId    String     @map("company_id") @db.Uuid
+  company      Company    @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  userId       String     @map("user_id") @db.Uuid
+  user         User       @relation("UserDeptPermTarget", fields: [userId], references: [id], onDelete: Cascade)
+  departmentId String     @map("department_id") @db.Uuid
+  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  moduleId     String     @map("module_id") @db.Uuid
+  module       Module     @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  canRead      Boolean    @default(false) @map("can_read")
+  canWrite     Boolean    @default(false) @map("can_write")
+  canEdit      Boolean    @default(false) @map("can_edit")
+  canDelete    Boolean    @default(false) @map("can_delete")
+  canApprove   Boolean    @default(false) @map("can_approve")
+  canExport    Boolean    @default(false) @map("can_export")
+  assignedById String?    @map("assigned_by_id") @db.Uuid
+  assignedBy   User?      @relation("UserDeptPermAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+
+  @@unique([userId, departmentId, moduleId])
+  @@index([companyId, userId, departmentId])
+  @@map("user_department_permissions")
+}
+
+model EmployeeSequence {
+  companyId String   @id @map("company_id") @db.Uuid
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  lastValue Int      @default(0) @map("last_value")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("employee_sequences")
+}
+
+model OtpCode {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash   String    @map("code_hash")
+  expiresAt  DateTime  @map("expires_at")
+  consumedAt DateTime? @map("consumed_at")
+  attempts   Int       @default(0)
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@index([userId, createdAt])
+  @@map("otp_codes")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String?  @map("actor_id") @db.Uuid
+  actor      User?    @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String?  @map("entity_id")
+  metadata   Json?
+  ipAddress  String?  @map("ip_address")
+  userAgent  String?  @map("user_agent")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([entityType, entityId])
+  @@index([actorId, createdAt])
+  @@map("audit_logs")
+}
+
+model HrSettings {
+  companyId             String   @id @map("company_id") @db.Uuid
+  company               Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  workStartTime         String   @default("09:30") @map("work_start_time")
+  workEndTime           String   @default("18:00") @map("work_end_time")
+  lateGraceMinutes      Int      @default(15) @map("late_grace_minutes")
+  standardWorkMinutes   Int      @default(480) @map("standard_work_minutes")
+  halfDayMinutes        Int      @default(240) @map("half_day_minutes")
+  timezoneOffsetMinutes Int      @default(330) @map("timezone_offset_minutes")
+  updatedById           String?  @map("updated_by_id") @db.Uuid
+  createdAt             DateTime @default(now()) @map("created_at")
+  updatedAt             DateTime @updatedAt @map("updated_at")
+
+  @@map("hr_settings")
+}
+
+model AttendanceRecord {
+  id               String           @id @default(uuid()) @db.Uuid
+  companyId        String           @map("company_id") @db.Uuid
+  company          Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  employeeId       String           @map("employee_id") @db.Uuid
+  employee         Employee         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  departmentId     String           @map("department_id") @db.Uuid
+  department       Department       @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  attendanceDate   DateTime         @map("attendance_date") @db.Date
+  checkInAt        DateTime?        @map("check_in_at")
+  checkOutAt       DateTime?        @map("check_out_at")
+  status           AttendanceStatus @default(PRESENT)
+  isLate           Boolean          @default(false) @map("is_late")
+  lateMinutes      Int              @default(0) @map("late_minutes")
+  workingMinutes   Int              @default(0) @map("working_minutes")
+  notes            String?
+  isCorrected      Boolean          @default(false) @map("is_corrected")
+  correctionReason String?          @map("correction_reason")
+  correctedById    String?          @map("corrected_by_id") @db.Uuid
+  correctedBy      User?            @relation("AttendanceCorrector", fields: [correctedById], references: [id], onDelete: SetNull)
+  correctedAt      DateTime?        @map("corrected_at")
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
+
+  @@unique([employeeId, attendanceDate])
+  @@index([companyId, attendanceDate])
+  @@index([companyId, departmentId, attendanceDate])
+  @@index([employeeId, checkOutAt])
+  @@map("attendance_records")
+}
+
+model LeaveType {
+  id              String         @id @default(uuid()) @db.Uuid
+  companyId       String         @map("company_id") @db.Uuid
+  company         Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  name            String
+  code            String
+  description     String?
+  annualAllowance Int            @default(12) @map("annual_allowance")
+  isPaid          Boolean        @default(true) @map("is_paid")
+  requiresBalance Boolean        @default(true) @map("requires_balance")
+  isActive        Boolean        @default(true) @map("is_active")
+  createdById     String?        @map("created_by_id") @db.Uuid
+  createdBy       User?          @relation("LeaveTypeCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById     String?        @map("updated_by_id") @db.Uuid
+  updatedBy       User?          @relation("LeaveTypeUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @updatedAt @map("updated_at")
+  leaveBalances   LeaveBalance[]
+  leaveRequests   LeaveRequest[]
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive])
+  @@map("leave_types")
+}
+
+model LeaveBalance {
+  id            String    @id @default(uuid()) @db.Uuid
+  companyId     String    @map("company_id") @db.Uuid
+  company       Company   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  employeeId    String    @map("employee_id") @db.Uuid
+  employee      Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveTypeId   String    @map("leave_type_id") @db.Uuid
+  leaveType     LeaveType @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
+  year          Int
+  allocatedDays Float     @default(0) @map("allocated_days")
+  usedDays      Float     @default(0) @map("used_days")
+  pendingDays   Float     @default(0) @map("pending_days")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  @@unique([employeeId, leaveTypeId, year])
+  @@index([companyId, year])
+  @@map("leave_balances")
+}
+
+model LeaveRequest {
+  id            String             @id @default(uuid()) @db.Uuid
+  companyId     String             @map("company_id") @db.Uuid
+  company       Company            @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  employeeId    String             @map("employee_id") @db.Uuid
+  employee      Employee           @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  departmentId  String             @map("department_id") @db.Uuid
+  department    Department         @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  leaveTypeId   String             @map("leave_type_id") @db.Uuid
+  leaveType     LeaveType          @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
+  startDate     DateTime           @map("start_date") @db.Date
+  endDate       DateTime           @map("end_date") @db.Date
+  totalDays     Float              @map("total_days")
+  reason        String
+  status        LeaveRequestStatus @default(PENDING)
+  reviewedById  String?            @map("reviewed_by_id") @db.Uuid
+  reviewedBy    User?              @relation("LeaveReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedAt    DateTime?          @map("reviewed_at")
+  reviewComment String?            @map("review_comment")
+  createdById   String?            @map("created_by_id") @db.Uuid
+  createdBy     User?              @relation("LeaveRequestCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt     DateTime           @default(now()) @map("created_at")
+  updatedAt     DateTime           @updatedAt @map("updated_at")
+
+  @@index([companyId, status])
+  @@index([companyId, employeeId, startDate, endDate])
+  @@index([companyId, departmentId, status])
+  @@map("leave_requests")
+}
+
+model DocumentCategory {
+  id          String             @id @default(uuid()) @db.Uuid
+  companyId   String             @map("company_id") @db.Uuid
+  company     Company            @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  name        String
+  code        String
+  description String?
+  isSystem    Boolean            @default(false) @map("is_system")
+  isActive    Boolean            @default(true) @map("is_active")
+  createdById String?            @map("created_by_id") @db.Uuid
+  createdBy   User?              @relation("DocCategoryCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById String?            @map("updated_by_id") @db.Uuid
+  updatedBy   User?              @relation("DocCategoryUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt   DateTime           @default(now()) @map("created_at")
+  updatedAt   DateTime           @updatedAt @map("updated_at")
+  documents   EmployeeDocument[]
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive])
+  @@map("document_categories")
+}
+
+model EmployeeDocument {
+  id               String           @id @default(uuid()) @db.Uuid
+  companyId        String           @map("company_id") @db.Uuid
+  company          Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  employeeId       String           @map("employee_id") @db.Uuid
+  employee         Employee         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  categoryId       String           @map("category_id") @db.Uuid
+  category         DocumentCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  documentName     String           @map("document_name")
+  description      String?
+  storageKey       String           @map("storage_key")
+  storageDriver    StorageDriver    @default(LOCAL) @map("storage_driver")
+  originalFileName String           @map("original_file_name")
+  fileType         String           @map("file_type")
+  fileExtension    String           @map("file_extension")
+  fileSize         Int              @map("file_size")
+  uploadedById     String?          @map("uploaded_by_id") @db.Uuid
+  uploadedBy       User?            @relation("EmployeeDocUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  updatedById      String?          @map("updated_by_id") @db.Uuid
+  updatedBy        User?            @relation("EmployeeDocUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  uploadDate       DateTime         @default(now()) @map("upload_date")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
+
+  @@index([companyId, employeeId])
+  @@index([companyId, categoryId])
+  @@index([companyId, uploadDate])
+  @@map("employee_documents")
+}
+
+model PayrollDeductionRule {
+  id              String                   @id @default(uuid()) @db.Uuid
+  companyId       String                   @map("company_id") @db.Uuid
+  company         Company                  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  name            String
+  code            String
+  description     String?
+  calculationType DeductionCalculationType @map("calculation_type")
+  value           Decimal                  @db.Decimal(12, 2)
+  isMandatory     Boolean                  @default(false) @map("is_mandatory")
+  isActive        Boolean                  @default(true) @map("is_active")
+  createdById     String?                  @map("created_by_id") @db.Uuid
+  createdBy       User?                    @relation("DeductionRuleCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById     String?                  @map("updated_by_id") @db.Uuid
+  updatedBy       User?                    @relation("DeductionRuleUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt       DateTime                 @default(now()) @map("created_at")
+  updatedAt       DateTime                 @updatedAt @map("updated_at")
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive])
+  @@map("payroll_deduction_rules")
+}
+
+model SalaryStructure {
+  id                          String          @id @default(uuid()) @db.Uuid
+  companyId                   String          @map("company_id") @db.Uuid
+  company                     Company         @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  employeeId                  String          @unique @map("employee_id") @db.Uuid
+  employee                    Employee        @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  basicSalary                 Decimal         @map("basic_salary") @db.Decimal(12, 2)
+  hra                         Decimal         @default(0) @db.Decimal(12, 2)
+  allowances                  Decimal         @default(0) @db.Decimal(12, 2)
+  allowanceBreakdown          Json?           @map("allowance_breakdown")
+  incentives                  Decimal         @default(0) @db.Decimal(12, 2)
+  deductions                  Decimal         @default(0) @db.Decimal(12, 2)
+  deductionConfig             Json?           @map("deduction_config")
+  unpaidLeaveDeductionEnabled Boolean         @default(true) @map("unpaid_leave_deduction_enabled")
+  grossSalary                 Decimal         @map("gross_salary") @db.Decimal(12, 2)
+  netSalary                   Decimal         @map("net_salary") @db.Decimal(12, 2)
+  currency                    String          @default("INR")
+  effectiveFrom               DateTime        @default(now()) @map("effective_from") @db.Date
+  notes                       String?
+  isActive                    Boolean         @default(true) @map("is_active")
+  createdById                 String?         @map("created_by_id") @db.Uuid
+  createdBy                   User?           @relation("SalaryStructureCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById                 String?         @map("updated_by_id") @db.Uuid
+  updatedBy                   User?           @relation("SalaryStructureUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt                   DateTime        @default(now()) @map("created_at")
+  updatedAt                   DateTime        @updatedAt @map("updated_at")
+  payrollRecords              PayrollRecord[]
+
+  @@index([companyId, isActive])
+  @@map("salary_structures")
+}
+
+model PayrollRun {
+  id               String          @id @default(uuid()) @db.Uuid
+  companyId        String          @map("company_id") @db.Uuid
+  company          Company         @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  departmentId     String?         @map("department_id") @db.Uuid
+  department       Department?     @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  year             Int
+  month            Int
+  status           PayrollStatus   @default(PROCESSED)
+  totalEmployees   Int             @default(0) @map("total_employees")
+  totalGrossSalary Decimal         @default(0) @map("total_gross_salary") @db.Decimal(14, 2)
+  totalDeductions  Decimal         @default(0) @map("total_deductions") @db.Decimal(14, 2)
+  totalNetSalary   Decimal         @default(0) @map("total_net_salary") @db.Decimal(14, 2)
+  processedById    String?         @map("processed_by_id") @db.Uuid
+  processedBy      User?           @relation("PayrollRunProcessor", fields: [processedById], references: [id], onDelete: SetNull)
+  processedAt      DateTime?       @map("processed_at")
+  approvedById     String?         @map("approved_by_id") @db.Uuid
+  approvedBy       User?           @relation("PayrollRunApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  approvedAt       DateTime?       @map("approved_at")
+  paidById         String?         @map("paid_by_id") @db.Uuid
+  paidBy           User?           @relation("PayrollRunPayer", fields: [paidById], references: [id], onDelete: SetNull)
+  paidAt           DateTime?       @map("paid_at")
+  notes            String?
+  createdAt        DateTime        @default(now()) @map("created_at")
+  updatedAt        DateTime        @updatedAt @map("updated_at")
+  records          PayrollRecord[]
+
+  @@index([companyId, year, month])
+  @@index([companyId, status])
+  @@map("payroll_runs")
+}
+
+model PayrollRecord {
+  id                    String           @id @default(uuid()) @db.Uuid
+  companyId             String           @map("company_id") @db.Uuid
+  company               Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  payrollRunId          String           @map("payroll_run_id") @db.Uuid
+  payrollRun            PayrollRun       @relation(fields: [payrollRunId], references: [id], onDelete: Cascade)
+  employeeId            String           @map("employee_id") @db.Uuid
+  employee              Employee         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  departmentId          String           @map("department_id") @db.Uuid
+  department            Department       @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  salaryStructureId     String?          @map("salary_structure_id") @db.Uuid
+  salaryStructure       SalaryStructure? @relation(fields: [salaryStructureId], references: [id], onDelete: SetNull)
+  year                  Int
+  month                 Int
+  basicSalary           Decimal          @map("basic_salary") @db.Decimal(12, 2)
+  hra                   Decimal          @default(0) @db.Decimal(12, 2)
+  allowances            Decimal          @default(0) @db.Decimal(12, 2)
+  incentives            Decimal          @default(0) @db.Decimal(12, 2)
+  grossSalary           Decimal          @map("gross_salary") @db.Decimal(12, 2)
+  daysInMonth           Int              @map("days_in_month")
+  presentDays           Float            @default(0) @map("present_days")
+  halfDays              Float            @default(0) @map("half_days")
+  paidLeaveDays         Float            @default(0) @map("paid_leave_days")
+  unpaidLeaveDays       Float            @default(0) @map("unpaid_leave_days")
+  absentDays            Float            @default(0) @map("absent_days")
+  lateDays              Int              @default(0) @map("late_days")
+  payableDays           Float            @map("payable_days")
+  attendanceDeduction   Decimal          @default(0) @map("attendance_deduction") @db.Decimal(12, 2)
+  configuredDeductions  Decimal          @default(0) @map("configured_deductions") @db.Decimal(12, 2)
+  otherDeductions       Decimal          @default(0) @map("other_deductions") @db.Decimal(12, 2)
+  totalDeductions       Decimal          @default(0) @map("total_deductions") @db.Decimal(12, 2)
+  earningBreakdown      Json?            @map("earning_breakdown")
+  deductionBreakdown    Json?            @map("deduction_breakdown")
+  netSalary             Decimal          @map("net_salary") @db.Decimal(12, 2)
+  status                PayrollStatus    @default(PROCESSED)
+  salarySlipKey         String?          @map("salary_slip_key")
+  salarySlipDriver      StorageDriver?   @map("salary_slip_driver")
+  salarySlipGeneratedAt DateTime?        @map("salary_slip_generated_at")
+  processedById         String?          @map("processed_by_id") @db.Uuid
+  processedBy           User?            @relation("PayrollRecordProcessor", fields: [processedById], references: [id], onDelete: SetNull)
+  processedAt           DateTime?        @map("processed_at")
+  approvedById          String?          @map("approved_by_id") @db.Uuid
+  approvedBy            User?            @relation("PayrollRecordApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  approvedAt            DateTime?        @map("approved_at")
+  paidById              String?          @map("paid_by_id") @db.Uuid
+  paidBy                User?            @relation("PayrollRecordPayer", fields: [paidById], references: [id], onDelete: SetNull)
+  paidAt                DateTime?        @map("paid_at")
+  paymentReference      String?          @map("payment_reference")
+  remarks               String?
+  createdAt             DateTime         @default(now()) @map("created_at")
+  updatedAt             DateTime         @updatedAt @map("updated_at")
+
+  @@unique([employeeId, year, month])
+  @@index([companyId, year, month])
+  @@index([companyId, departmentId, year, month])
+  @@index([companyId, status])
+  @@map("payroll_records")
+}
