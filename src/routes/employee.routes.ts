@@ -41,6 +41,23 @@ import {
   uuidSchema,
 } from '../utils/validation';
 import { serializeEffectiveAccess } from './permission.routes';
+import {
+  getEmployeeBranchHistory,
+  getEmployeeBranchPermissions,
+  getEmployeeBranches,
+  removeEmployeeBranchAssignment,
+  revokeEmployeeBranchPermissions,
+  setEmployeeBranchPermissions,
+  setEmployeePrimaryBranch,
+  syncEmployeeBranches,
+  transferEmployeeBranch,
+} from '../modules/branch/branch.service';
+import {
+  setEmployeeBranchPermissionsSchema,
+  setPrimaryBranchSchema,
+  syncEmployeeBranchesSchema,
+  transferEmployeeBranchSchema,
+} from '../modules/branch/branch.validation';
 
 export function createEmployeeRouter(
   prisma: PrismaClient,
@@ -370,6 +387,164 @@ export function createEmployeeRouter(
           getRequestContext(req),
         );
         res.json({ access: serializeEffectiveAccess(access) });
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  // Phase 4: Employee Branch Assignments, Transfers & Branch Permissions
+  router.get('/:id/branches', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const employeeId = parseWithSchema(uuidSchema, req.params.id);
+      const result = await getEmployeeBranches(prisma, req.auth!, employeeId);
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.put('/:id/branches', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const employeeId = parseWithSchema(uuidSchema, req.params.id);
+      const input = parseWithSchema(syncEmployeeBranchesSchema, req.body);
+      const result = await syncEmployeeBranches(
+        prisma,
+        req.auth!,
+        employeeId,
+        input,
+        getRequestContext(req),
+      );
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.patch('/:id/primary-branch', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const employeeId = parseWithSchema(uuidSchema, req.params.id);
+      const { branchId } = parseWithSchema(setPrimaryBranchSchema, req.body);
+      const result = await setEmployeePrimaryBranch(
+        prisma,
+        req.auth!,
+        employeeId,
+        branchId,
+        getRequestContext(req),
+      );
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.delete(
+    '/:id/branches/:branchId',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const employeeId = parseWithSchema(uuidSchema, req.params.id);
+        const branchId = parseWithSchema(uuidSchema, req.params.branchId);
+        const result = await removeEmployeeBranchAssignment(
+          prisma,
+          req.auth!,
+          employeeId,
+          branchId,
+          getRequestContext(req),
+        );
+        res.json(result);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.post('/:id/branch-transfer', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const employeeId = parseWithSchema(uuidSchema, req.params.id);
+      const input = parseWithSchema(transferEmployeeBranchSchema, req.body);
+      const result = await transferEmployeeBranch(
+        prisma,
+        req.auth!,
+        employeeId,
+        input,
+        getRequestContext(req),
+      );
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/:id/branch-history', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const employeeId = parseWithSchema(uuidSchema, req.params.id);
+      const result = await getEmployeeBranchHistory(prisma, req.auth!, employeeId);
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get(
+    '/:id/branch-permissions',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const employeeId = parseWithSchema(uuidSchema, req.params.id);
+        const result = await getEmployeeBranchPermissions(prisma, req.auth!, employeeId);
+        res.json(result);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.put(
+    '/:id/branch-permissions',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const employeeId = parseWithSchema(uuidSchema, req.params.id);
+        const input = parseWithSchema(setEmployeeBranchPermissionsSchema, req.body);
+        const result = await setEmployeeBranchPermissions(
+          prisma,
+          req.auth!,
+          employeeId,
+          input,
+          getRequestContext(req),
+        );
+        res.json(result);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.delete(
+    '/:id/branch-permissions/:branchId',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const employeeId = parseWithSchema(uuidSchema, req.params.id);
+        const branchId = parseWithSchema(uuidSchema, req.params.branchId);
+        const result = await revokeEmployeeBranchPermissions(
+          prisma,
+          req.auth!,
+          employeeId,
+          branchId,
+          getRequestContext(req),
+        );
+        res.json(result);
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
+
+  router.get(
+    '/:id/effective-permissions',
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const employeeId = parseWithSchema(uuidSchema, req.params.id);
+        const result = await getEmployeeBranchPermissions(prisma, req.auth!, employeeId);
+        res.json(result);
       } catch (error) {
         next(error);
       }

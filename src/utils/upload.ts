@@ -35,6 +35,10 @@ export function getEmployeeUploadDirectory(): string {
   return path.join(getLocalUploadRoot(), 'employees');
 }
 
+export function getBranchUploadDirectory(): string {
+  return path.join(getLocalUploadRoot(), 'branches');
+}
+
 function hasValidMagicSignature(buffer: Buffer, mimeType: string): boolean {
   if (!buffer || buffer.length === 0) {
     return false;
@@ -197,6 +201,49 @@ export function createEmployeeDocumentUploadMiddleware() {
     maxSizeLabel: '10 MB',
     allowedMimeTypes: ALLOWED_DOCUMENT_MIME_TYPES,
     invalidTypeMessage: 'Document must be PDF, JPG, JPEG, PNG, WebP, DOC, DOCX, or TXT',
+  });
+}
+
+export function createBranchLogoUploadMiddleware() {
+  return createMemoryUploadMiddleware({
+    fieldName: 'logo',
+    maxFileSizeBytes: MAX_PHOTO_SIZE_BYTES,
+    maxSizeLabel: '5 MB',
+    allowedMimeTypes: ALLOWED_IMAGE_MIME_TYPES,
+    invalidTypeMessage: 'Branch logo must be a JPEG, PNG, or WebP image',
+  });
+}
+
+export function createDocumentFileUploadMiddleware(fieldName = 'file') {
+  return createMemoryUploadMiddleware({
+    fieldName,
+    maxFileSizeBytes: MAX_DOCUMENT_SIZE_BYTES,
+    maxSizeLabel: '10 MB',
+    allowedMimeTypes: ALLOWED_DOCUMENT_MIME_TYPES,
+    invalidTypeMessage: 'Document must be PDF, JPG, JPEG, PNG, WebP, DOC, DOCX, or TXT',
+  });
+}
+
+export async function uploadBranchLogoToStorage(
+  companyId: string,
+  file?: Express.Multer.File,
+): Promise<UploadedFileMeta | undefined> {
+  if (!file) {
+    return undefined;
+  }
+
+  const { mimeType, extension } = validateUploadedFileBuffer(
+    file,
+    ALLOWED_IMAGE_MIME_TYPES,
+    'branch logo',
+  );
+
+  return storageService.uploadFile({
+    folder: `branches/${companyId}/logos`,
+    buffer: file.buffer,
+    mimeType,
+    extension,
+    originalName: file.originalname,
   });
 }
 

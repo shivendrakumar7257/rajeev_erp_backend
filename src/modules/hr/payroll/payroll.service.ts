@@ -12,6 +12,8 @@ import {
   assertActorHasModulePermissionInAnyDepartment,
   assertDepartmentModulePermission,
   hasFullCompanyAuthority,
+  hasPrismaModel,
+  resolveActorBranchOrDepartmentScope,
 } from '../../../services/permission.service';
 import { storageService } from '../../../services/storage.service';
 import {
@@ -41,6 +43,8 @@ import {
   UpsertSalaryStructureInput,
 } from './payroll.validation';
 import { generateSalarySlipPdfBuffer } from './salary-slip.service';
+import { approveApprovalRequest, submitApprovalRequest } from '../../workflow/approval.service';
+import { findMatchingActiveWorkflow } from '../../workflow/workflow.service';
 
 function roundMoney(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
@@ -207,7 +211,20 @@ type PayrollRecordWithRelations = Prisma.PayrollRecordGetPayload<{
   include: typeof payrollRecordInclude;
 }>;
 
-export function toPayrollRecordSummary(record: PayrollRecordWithRelations) {
+function buildPayrollRecordInclude(db: PrismaClient | Prisma.TransactionClient) {
+  return {
+    ...payrollRecordInclude,
+    ...(hasPrismaModel(db, 'branch')
+      ? {
+          branch: {
+            select: { id: true, branchCode: true, name: true, city: true },
+          },
+        }
+      : {}),
+  };
+}
+
+export function toPayrollRecordSummary(record: PayrollRecordWithRelations & { branch?: any }) {
   return {
     id: record.id,
     companyId: record.companyId,
@@ -218,6 +235,7 @@ export function toPayrollRecordSummary(record: PayrollRecordWithRelations) {
     employeeEmail: record.employee.user.email,
     designation: record.employee.designation,
     department: record.department,
+    ...(record.branch !== undefined ? { branch: record.branch } : {}),
     year: record.year,
     month: record.month,
     currency: record.salaryStructure?.currency ?? 'INR',
@@ -265,6 +283,7 @@ function toPayrollRunSummary(run: any) {
     id: run.id,
     companyId: run.companyId,
     department: run.department ?? null,
+    ...(run.branch !== undefined ? { branch: run.branch } : {}),
     year: run.year,
     month: run.month,
     status: run.status,
@@ -787,6 +806,7 @@ export async function listSalaryStructures(
   await ensureHrBootstrap(prisma, actor.companyId);
 
   let authorizedDeptIds: string[] | null = null;
+  let authorizedBranchIds: string[] | null = null;
   if (query.departmentId) {
     const dept = await prisma.department.findFirst({
       where: { id: query.departmentId, companyId: actor.companyId },
@@ -795,22 +815,15 @@ export async function listSalaryStructures(
     if (!dept) {
       throw new NotFoundError('Department not found', 'DEPARTMENT_NOT_FOUND');
     }
-    if (!hasFullCompanyAuthority(actor)) {
-      await assertDepartmentModulePermission(prisma, actor, {
-        departmentId: query.departmentId,
-        moduleCode: HR_MODULE_CODES.PAYROLL,
-        action: 'READ',
-      });
-    }
-    authorizedDeptIds = [query.departmentId];
-  } else if (!hasFullCompanyAuthority(actor)) {
-    authorizedDeptIds = await assertActorHasModulePermissionInAnyDepartment(
-      prisma,
-      actor,
-      HR_MODULE_CODES.PAYROLL,
-      'READ',
-    );
   }
+  const scope = await resolveActorBranchOrDepartmentScope(prisma, actor, {
+    moduleCode: HR_MODULE_CODES.PAYROLL,
+    action: 'READ',
+    requestedBranchId: query.branchId,
+    requestedDepartmentId: query.departmentId,
+  });
+  authorizedDeptIds = scope.departmentIds;
+  authorizedBranchIds = scope.branchIds;
 
   const employeeFilter: Prisma.EmployeeWhereInput = {
     ...(authorizedDeptIds !== null
@@ -819,6 +832,13 @@ export async function listSalaryStructures(
             { departmentId: { in: authorizedDeptIds } },
             { employeeDepartments: { some: { departmentId: { in: authorizedDeptIds } } } },
           ],
+        }
+      : {}),
+    ...(authorizedBranchIds !== null
+      ? {
+          branchAssignments: {
+            some: { branchId: { in: authorizedBranchIds }, status: 'ACTIVE' },
+          },
         }
       : {}),
     ...(query.search
@@ -879,6 +899,7 @@ export async function processMonthlyPayroll(
   await ensureHrBootstrap(prisma, actor.companyId);
 
   let authorizedDeptIds: string[] | null = null;
+  let authorizedBranchIds: string[] | null = null;
   if (input.departmentId) {
     const dept = await prisma.department.findFirst({
       where: { id: input.departmentId, companyId: actor.companyId },
@@ -887,22 +908,28 @@ export async function processMonthlyPayroll(
     if (!dept) {
       throw new NotFoundError('Department not found', 'DEPARTMENT_NOT_FOUND');
     }
-    if (!hasFullCompanyAuthority(actor)) {
-      await assertDepartmentModulePermission(prisma, actor, {
-        departmentId: input.departmentId,
-        moduleCode: HR_MODULE_CODES.PAYROLL,
-        action: 'WRITE',
-      });
-    }
-    authorizedDeptIds = [input.departmentId];
-  } else if (!hasFullCompanyAuthority(actor)) {
-    authorizedDeptIds = await assertActorHasModulePermissionInAnyDepartment(
-      prisma,
-      actor,
-      HR_MODULE_CODES.PAYROLL,
-      'WRITE',
-    );
   }
+  if (input.branchId && hasPrismaModel(prisma, 'branch')) {
+    const branch = await prisma.branch.findFirst({
+      where: { id: input.branchId, companyId: actor.companyId },
+      select: { id: true, isActive: true },
+    });
+    if (!branch) {
+      throw new NotFoundError('Branch not found', 'BRANCH_NOT_FOUND');
+    }
+    if (!branch.isActive) {
+      throw new ValidationError('Cannot process payroll for an inactive branch', 'INACTIVE_BRANCH');
+    }
+  }
+
+  const scope = await resolveActorBranchOrDepartmentScope(prisma, actor, {
+    moduleCode: HR_MODULE_CODES.PAYROLL,
+    action: 'WRITE',
+    requestedBranchId: input.branchId,
+    requestedDepartmentId: input.departmentId,
+  });
+  authorizedDeptIds = scope.departmentIds;
+  authorizedBranchIds = scope.branchIds;
 
   const { startDate, endDate, daysInMonth } = getMonthDateRange(input.year, input.month);
   const allMonthDates = enumerateCalendarDates(startDate, endDate);
@@ -921,11 +948,27 @@ export async function processMonthlyPayroll(
               ],
             }
           : {}),
+        ...(authorizedBranchIds !== null
+          ? {
+              branchAssignments: {
+                some: { branchId: { in: authorizedBranchIds }, status: 'ACTIVE' },
+              },
+            }
+          : {}),
       },
       include: {
         user: { select: { id: true, name: true, email: true, isActive: true } },
         department: { select: { id: true, name: true, code: true } },
         employeeDepartments: { select: { departmentId: true } },
+        ...(hasPrismaModel(prisma, 'employeeBranchAssignment')
+          ? {
+              branchAssignments: {
+                where: { status: 'ACTIVE' as const },
+                orderBy: [{ isPrimary: 'desc' as const }, { assignmentStartDate: 'asc' as const }],
+                select: { branchId: true, isPrimary: true },
+              },
+            }
+          : {}),
         salaryStructure: true,
       },
       orderBy: { employeeCode: 'asc' },
@@ -1068,6 +1111,7 @@ export async function processMonthlyPayroll(
       data: {
         companyId: actor.companyId,
         departmentId: input.departmentId ?? null,
+        ...(hasPrismaModel(prisma, 'branch') ? { branchId: input.branchId ?? null } : {}),
         year: input.year,
         month: input.month,
         status: initialStatus,
@@ -1077,6 +1121,9 @@ export async function processMonthlyPayroll(
       },
       include: {
         department: { select: { id: true, name: true, code: true } },
+        ...(hasPrismaModel(prisma, 'branch')
+          ? { branch: { select: { id: true, branchCode: true, name: true, city: true } } }
+          : {}),
       },
     });
 
@@ -1203,12 +1250,23 @@ export async function processMonthlyPayroll(
       const totalDeductions = roundMoney(attendanceDeduction + configuredDeductions);
       const netSalary = roundMoney(Math.max(0, grossSalary - totalDeductions));
 
+      const empBranches = ((emp as any).branchAssignments ?? []) as Array<{
+        branchId: string;
+        isPrimary: boolean;
+      }>;
+      const resolvedBranchId =
+        input.branchId ??
+        empBranches.find((b) => b.isPrimary)?.branchId ??
+        empBranches[0]?.branchId ??
+        null;
+
       const createdRec = await tx.payrollRecord.create({
         data: {
           companyId: actor.companyId,
           payrollRunId: run.id,
           employeeId: emp.id,
           departmentId: emp.departmentId,
+          ...(hasPrismaModel(prisma, 'branch') ? { branchId: resolvedBranchId } : {}),
           salaryStructureId: structure.id,
           year: input.year,
           month: input.month,
@@ -1237,7 +1295,7 @@ export async function processMonthlyPayroll(
           processedById: initialStatus === PayrollStatus.PROCESSED ? actor.userId : null,
           processedAt: initialStatus === PayrollStatus.PROCESSED ? now : null,
         },
-        include: payrollRecordInclude,
+        include: buildPayrollRecordInclude(prisma),
       });
 
       totalGross = roundMoney(totalGross + grossSalary);
@@ -1256,6 +1314,9 @@ export async function processMonthlyPayroll(
       },
       include: {
         department: { select: { id: true, name: true, code: true } },
+        ...(hasPrismaModel(prisma, 'branch')
+          ? { branch: { select: { id: true, branchCode: true, name: true, city: true } } }
+          : {}),
       },
     });
 
@@ -1295,24 +1356,14 @@ export async function listPayrollRuns(
 ) {
   await ensureHrBootstrap(prisma, actor.companyId);
 
-  let authorizedDeptIds: string[] | null = null;
-  if (query.departmentId) {
-    if (!hasFullCompanyAuthority(actor)) {
-      await assertDepartmentModulePermission(prisma, actor, {
-        departmentId: query.departmentId,
-        moduleCode: HR_MODULE_CODES.PAYROLL,
-        action: 'READ',
-      });
-    }
-    authorizedDeptIds = [query.departmentId];
-  } else if (!hasFullCompanyAuthority(actor)) {
-    authorizedDeptIds = await assertActorHasModulePermissionInAnyDepartment(
-      prisma,
-      actor,
-      HR_MODULE_CODES.PAYROLL,
-      'READ',
-    );
-  }
+  const scope = await resolveActorBranchOrDepartmentScope(prisma, actor, {
+    moduleCode: HR_MODULE_CODES.PAYROLL,
+    action: 'READ',
+    requestedBranchId: query.branchId,
+    requestedDepartmentId: query.departmentId,
+  });
+  const authorizedDeptIds = scope.departmentIds;
+  const authorizedBranchIds = scope.branchIds;
 
   const where: Prisma.PayrollRunWhereInput = {
     companyId: actor.companyId,
@@ -1320,6 +1371,7 @@ export async function listPayrollRuns(
     ...(query.month !== undefined ? { month: query.month } : {}),
     ...(query.status !== undefined ? { status: query.status } : {}),
     ...(authorizedDeptIds !== null ? { departmentId: { in: authorizedDeptIds } } : {}),
+    ...(authorizedBranchIds !== null ? { branchId: { in: authorizedBranchIds } } : {}),
   };
 
   const skip = (query.page - 1) * query.limit;
@@ -1329,6 +1381,9 @@ export async function listPayrollRuns(
       where,
       include: {
         department: { select: { id: true, name: true, code: true } },
+        ...(hasPrismaModel(prisma, 'branch')
+          ? { branch: { select: { id: true, branchCode: true, name: true, city: true } } }
+          : {}),
       },
       orderBy: [{ year: 'desc' }, { month: 'desc' }, { createdAt: 'desc' }],
       skip,
@@ -1421,34 +1476,46 @@ export async function listPayrollRecords(
   );
 
   let authorizedDeptIds: string[] | null = null;
-  if (query.departmentId) {
-    if (!hasFullCompanyAuthority(actor)) {
-      await assertDepartmentModulePermission(prisma, actor, {
-        departmentId: query.departmentId,
-        moduleCode: HR_MODULE_CODES.PAYROLL,
-        action: 'READ',
-      });
-    }
-    authorizedDeptIds = [query.departmentId];
-  } else if (!hasFullCompanyAuthority(actor) && !requestingOwnOnly) {
-    authorizedDeptIds = await assertActorHasModulePermissionInAnyDepartment(
-      prisma,
-      actor,
-      HR_MODULE_CODES.PAYROLL,
-      'READ',
-    );
+  let authorizedBranchIds: string[] | null = null;
+  if (!hasFullCompanyAuthority(actor) && !requestingOwnOnly) {
+    const scope = await resolveActorBranchOrDepartmentScope(prisma, actor, {
+      moduleCode: HR_MODULE_CODES.PAYROLL,
+      action: 'READ',
+      requestedBranchId: query.branchId,
+      requestedDepartmentId: query.departmentId,
+    });
+    authorizedDeptIds = scope.departmentIds;
+    authorizedBranchIds = scope.branchIds;
+  } else {
+    authorizedDeptIds = query.departmentId ? [query.departmentId] : null;
+    authorizedBranchIds = query.branchId ? [query.branchId] : null;
   }
 
   if (query.employeeId && !requestingOwnOnly && !hasFullCompanyAuthority(actor)) {
     const targetEmp = await prisma.employee.findFirst({
       where: { id: query.employeeId, companyId: actor.companyId },
-      include: { employeeDepartments: { select: { departmentId: true } } },
+      include: {
+        employeeDepartments: { select: { departmentId: true } },
+        ...(hasPrismaModel(prisma, 'employeeBranchAssignment')
+          ? { branchAssignments: { where: { status: 'ACTIVE' as const }, select: { branchId: true } } }
+          : {}),
+      },
     });
     if (!targetEmp) {
       throw new NotFoundError('Employee not found', 'EMPLOYEE_NOT_FOUND');
     }
     const empDepts = getEmployeeDepartmentIds(targetEmp);
-    if (authorizedDeptIds && !empDepts.some((id) => authorizedDeptIds!.includes(id))) {
+    const empBranches: string[] = ((targetEmp as any).branchAssignments ?? []).map(
+      (b: any) => b.branchId,
+    );
+    if (authorizedBranchIds !== null) {
+      if (!empBranches.some((b) => authorizedBranchIds!.includes(b))) {
+        throw new ForbiddenError(
+          'Missing READ permission for HR_PAYROLL in this employee branch',
+          'INSUFFICIENT_PERMISSION',
+        );
+      }
+    } else if (authorizedDeptIds && !empDepts.some((id) => authorizedDeptIds!.includes(id))) {
       throw new ForbiddenError(
         'Missing READ permission for HR_PAYROLL in this employee department',
         'INSUFFICIENT_PERMISSION',
@@ -1463,6 +1530,20 @@ export async function listPayrollRecords(
     ...(query.employeeId ? { employeeId: query.employeeId } : {}),
     ...(query.payrollRunId ? { payrollRunId: query.payrollRunId } : {}),
     ...(query.status ? { status: query.status } : {}),
+    ...(authorizedBranchIds !== null && !requestingOwnOnly
+      ? {
+          OR: [
+            { branchId: { in: authorizedBranchIds } },
+            {
+              employee: {
+                branchAssignments: {
+                  some: { branchId: { in: authorizedBranchIds }, status: 'ACTIVE' },
+                },
+              },
+            },
+          ],
+        }
+      : {}),
     ...(authorizedDeptIds !== null && !requestingOwnOnly
       ? {
           employee: {
@@ -1549,23 +1630,22 @@ async function loadAuthorizedPayrollRecord(
   }
 
   const deptIds = getEmployeeDepartmentIds(record.employee);
+  const recBranchId = (record as { branchId?: string | null }).branchId;
   try {
-    await assertActorHasModulePermissionInAnyDepartment(
-      prisma,
-      actor,
-      HR_MODULE_CODES.PAYROLL,
+    await resolveActorBranchOrDepartmentScope(prisma, actor, {
+      moduleCode: HR_MODULE_CODES.PAYROLL,
       action,
-      deptIds,
-    );
+      candidateBranchIds: recBranchId ? [recBranchId] : undefined,
+      candidateDepartmentIds: deptIds,
+    });
   } catch (err) {
     if (action === 'EXPORT') {
-      await assertActorHasModulePermissionInAnyDepartment(
-        prisma,
-        actor,
-        HR_MODULE_CODES.PAYROLL,
-        'READ',
-        deptIds,
-      );
+      await resolveActorBranchOrDepartmentScope(prisma, actor, {
+        moduleCode: HR_MODULE_CODES.PAYROLL,
+        action: 'READ',
+        candidateBranchIds: recBranchId ? [recBranchId] : undefined,
+        candidateDepartmentIds: deptIds,
+      });
       return record;
     }
     throw err;
@@ -1717,6 +1797,62 @@ export async function updatePayrollRecord(
   return toPayrollRecordSummary(updated);
 }
 
+export async function finalizeApprovePayrollRecordTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    companyId: string;
+    actorUserId: string;
+    recordId: string;
+    remarks?: string;
+    context?: RequestContext;
+  },
+) {
+  const existing = await tx.payrollRecord.findFirst({
+    where: { id: params.recordId, companyId: params.companyId },
+    include: payrollRecordInclude,
+  });
+  if (!existing) throw new NotFoundError('Payroll record not found', 'PAYROLL_RECORD_NOT_FOUND');
+  if (existing.status !== PayrollStatus.PROCESSED && existing.status !== PayrollStatus.DRAFT) {
+    throw new ValidationError(
+      `Invalid payroll record status transition from ${existing.status} to APPROVED`,
+      'INVALID_PAYROLL_STATUS_TRANSITION',
+    );
+  }
+  const now = new Date();
+  const rec = await tx.payrollRecord.update({
+    where: { id: existing.id },
+    data: {
+      status: PayrollStatus.APPROVED,
+      approvedById: params.actorUserId,
+      approvedAt: now,
+      ...(params.remarks ? { remarks: params.remarks } : {}),
+    },
+    include: payrollRecordInclude,
+  });
+
+  await recomputePayrollRunAggregate(tx, existing.payrollRunId);
+
+  await recordAuditLog(tx, {
+    actorId: params.actorUserId,
+    action: 'PAYROLL_APPROVED',
+    entityType: 'PAYROLL_RECORD',
+    entityId: rec.id,
+    metadata: {
+      employeeId: rec.employeeId,
+      employeeCode: rec.employee.employeeCode,
+      year: rec.year,
+      month: rec.month,
+      previousStatus: existing.status,
+      newStatus: PayrollStatus.APPROVED,
+      netSalary: toMoney(rec.netSalary),
+      paymentReference: rec.paymentReference,
+    },
+    context: params.context,
+  });
+
+  return rec;
+}
+
 export async function transitionPayrollRecordStatus(
   prisma: PrismaClient,
   actor: AuthContext,
@@ -1742,6 +1878,73 @@ export async function transitionPayrollRecordStatus(
       `Invalid payroll status transition from ${existing.status} to ${targetStatus}`,
       'INVALID_PAYROLL_STATUS_TRANSITION',
     );
+  }
+
+  if (targetStatus === 'APPROVED' && hasPrismaModel(prisma, 'approvalRequest')) {
+    const activeApproval = await prisma.approvalRequest.findFirst({
+      where: {
+        companyId: actor.companyId,
+        sourceModule: HR_MODULE_CODES.PAYROLL,
+        requestType: 'PAYROLL_RECORD',
+        sourceRecordId: existing.id,
+        status: { in: ['PENDING', 'IN_PROGRESS', 'RETURNED_FOR_CORRECTION'] },
+      },
+      select: { id: true },
+    });
+    if (activeApproval) {
+      const approval = await approveApprovalRequest(
+        prisma,
+        {},
+        actor,
+        activeApproval.id,
+        { remarks: options.remarks },
+        context,
+      );
+      const refreshed = await prisma.payrollRecord.findFirst({
+        where: { id: existing.id },
+        include: payrollRecordInclude,
+      });
+      return {
+        ...toPayrollRecordSummary(refreshed!),
+        approvalRequestId: approval.id,
+        approvalStatus: approval.status,
+      };
+    }
+
+    if (hasPrismaModel(prisma, 'workflow')) {
+      const recBranchId = (existing as { branchId?: string | null }).branchId ?? null;
+      const matchedWorkflow = await findMatchingActiveWorkflow(prisma, {
+        companyId: actor.companyId,
+        applicableModule: HR_MODULE_CODES.PAYROLL,
+        requestType: 'PAYROLL_RECORD',
+        branchId: recBranchId,
+        departmentId: existing.departmentId,
+      });
+      if (matchedWorkflow) {
+        const approval = await submitApprovalRequest(
+          prisma,
+          {},
+          actor,
+          {
+            workflowId: matchedWorkflow.id,
+            sourceModule: HR_MODULE_CODES.PAYROLL,
+            requestType: 'PAYROLL_RECORD',
+            sourceRecordId: existing.id,
+            branchId: recBranchId,
+            departmentId: existing.departmentId,
+            description: `Payroll approval for ${existing.employee.employeeCode} (${existing.month}/${existing.year})`,
+            asDraft: false,
+          },
+          context,
+        );
+        return {
+          ...toPayrollRecordSummary(existing),
+          pendingApproval: true,
+          approvalRequestId: approval.id,
+          approvalRequestCode: approval.requestCode,
+        };
+      }
+    }
   }
 
   const now = new Date();
@@ -1799,6 +2002,74 @@ export async function transitionPayrollRecordStatus(
   });
 
   return toPayrollRecordSummary(updated);
+}
+
+export async function finalizeApprovePayrollRunTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    companyId: string;
+    actorUserId: string;
+    runId: string;
+    remarks?: string;
+    context?: RequestContext;
+  },
+) {
+  const run = await tx.payrollRun.findFirst({
+    where: { id: params.runId, companyId: params.companyId },
+    include: {
+      department: { select: { id: true, name: true, code: true } },
+    },
+  });
+  if (!run) throw new NotFoundError('Payroll run not found', 'PAYROLL_RUN_NOT_FOUND');
+  if (run.status !== PayrollStatus.PROCESSED && run.status !== PayrollStatus.DRAFT) {
+    throw new ValidationError(
+      `Invalid payroll run transition from ${run.status} to APPROVED`,
+      'INVALID_PAYROLL_STATUS_TRANSITION',
+    );
+  }
+  const now = new Date();
+  await tx.payrollRecord.updateMany({
+    where: { payrollRunId: run.id, status: run.status },
+    data: {
+      status: PayrollStatus.APPROVED,
+      approvedById: params.actorUserId,
+      approvedAt: now,
+    },
+  });
+
+  const nextRun = await tx.payrollRun.update({
+    where: { id: run.id },
+    data: {
+      status: PayrollStatus.APPROVED,
+      approvedById: params.actorUserId,
+      approvedAt: now,
+      ...(params.remarks ? { notes: params.remarks } : {}),
+    },
+    include: {
+      department: { select: { id: true, name: true, code: true } },
+      ...(hasPrismaModel(tx, 'branch')
+        ? { branch: { select: { id: true, branchCode: true, name: true, city: true } } }
+        : {}),
+    },
+  });
+
+  await recordAuditLog(tx, {
+    actorId: params.actorUserId,
+    action: 'PAYROLL_RUN_APPROVED',
+    entityType: 'PAYROLL_RUN',
+    entityId: run.id,
+    metadata: {
+      year: run.year,
+      month: run.month,
+      previousStatus: run.status,
+      newStatus: PayrollStatus.APPROVED,
+      totalEmployees: run.totalEmployees,
+      totalNetSalary: toMoney(run.totalNetSalary),
+    },
+    context: params.context,
+  });
+
+  return nextRun;
 }
 
 export async function transitionPayrollRunStatus(
@@ -1869,6 +2140,78 @@ export async function transitionPayrollRunStatus(
     );
   }
 
+  if (targetStatus === 'APPROVED' && hasPrismaModel(prisma, 'approvalRequest')) {
+    const activeApproval = await prisma.approvalRequest.findFirst({
+      where: {
+        companyId: actor.companyId,
+        sourceModule: HR_MODULE_CODES.PAYROLL,
+        requestType: 'PAYROLL_RUN',
+        sourceRecordId: run.id,
+        status: { in: ['PENDING', 'IN_PROGRESS', 'RETURNED_FOR_CORRECTION'] },
+      },
+      select: { id: true },
+    });
+    if (activeApproval) {
+      const approval = await approveApprovalRequest(
+        prisma,
+        {},
+        actor,
+        activeApproval.id,
+        { remarks: options.remarks },
+        context,
+      );
+      const refreshedRun = await prisma.payrollRun.findFirst({
+        where: { id: run.id },
+        include: {
+          department: { select: { id: true, name: true, code: true } },
+          ...(hasPrismaModel(prisma, 'branch')
+            ? { branch: { select: { id: true, branchCode: true, name: true, city: true } } }
+            : {}),
+        },
+      });
+      return {
+        ...toPayrollRunSummary(refreshedRun!),
+        approvalRequestId: approval.id,
+        approvalStatus: approval.status,
+      };
+    }
+
+    if (hasPrismaModel(prisma, 'workflow')) {
+      const runBranchId = (run as { branchId?: string | null }).branchId ?? null;
+      const matchedWorkflow = await findMatchingActiveWorkflow(prisma, {
+        companyId: actor.companyId,
+        applicableModule: HR_MODULE_CODES.PAYROLL,
+        requestType: 'PAYROLL_RUN',
+        branchId: runBranchId,
+        departmentId: run.departmentId,
+      });
+      if (matchedWorkflow) {
+        const approval = await submitApprovalRequest(
+          prisma,
+          {},
+          actor,
+          {
+            workflowId: matchedWorkflow.id,
+            sourceModule: HR_MODULE_CODES.PAYROLL,
+            requestType: 'PAYROLL_RUN',
+            sourceRecordId: run.id,
+            branchId: runBranchId,
+            departmentId: run.departmentId,
+            description: `Payroll Run approval (${run.month}/${run.year}, ${run.totalEmployees} employees)`,
+            asDraft: false,
+          },
+          context,
+        );
+        return {
+          ...toPayrollRunSummary(run),
+          pendingApproval: true,
+          approvalRequestId: approval.id,
+          approvalRequestCode: approval.requestCode,
+        };
+      }
+    }
+  }
+
   const now = new Date();
   const updatedRun = await prisma.$transaction(async (tx) => {
     await tx.payrollRecord.updateMany({
@@ -1901,6 +2244,9 @@ export async function transitionPayrollRunStatus(
       },
       include: {
         department: { select: { id: true, name: true, code: true } },
+        ...(hasPrismaModel(prisma, 'branch')
+          ? { branch: { select: { id: true, branchCode: true, name: true, city: true } } }
+          : {}),
       },
     });
 
@@ -2112,5 +2458,79 @@ export async function getOrGenerateSalarySlip(
     buffer: pdfBuffer,
     contentType: 'application/pdf',
     filename,
+  };
+}
+
+export async function getBranchWisePayrollReport(
+  prisma: PrismaClient,
+  actor: AuthContext,
+  query: { year: number; month: number; branchId?: string },
+) {
+  await ensureHrBootstrap(prisma, actor.companyId);
+
+  const scope = await resolveActorBranchOrDepartmentScope(prisma, actor, {
+    moduleCode: HR_MODULE_CODES.PAYROLL,
+    action: 'READ',
+    requestedBranchId: query.branchId,
+  });
+
+  const records = await prisma.payrollRecord.findMany({
+    where: {
+      companyId: actor.companyId,
+      year: query.year,
+      month: query.month,
+      ...(scope.branchIds !== null ? { branchId: { in: scope.branchIds } } : {}),
+      ...(scope.departmentIds !== null ? { departmentId: { in: scope.departmentIds } } : {}),
+    },
+    include: {
+      ...(hasPrismaModel(prisma, 'branch')
+        ? { branch: { select: { id: true, branchCode: true, name: true, city: true, state: true } } }
+        : {}),
+    },
+  });
+
+  const grouped = new Map<
+    string,
+    {
+      branchId: string | null;
+      branchCode: string | null;
+      branchName: string;
+      employeeCount: number;
+      totalGrossSalary: number;
+      totalDeductions: number;
+      totalNetSalary: number;
+      statusBreakdown: Record<string, number>;
+    }
+  >();
+
+  for (const rec of records as any[]) {
+    const key = rec.branchId ?? 'UNASSIGNED';
+    let entry = grouped.get(key);
+    if (!entry) {
+      entry = {
+        branchId: rec.branchId ?? null,
+        branchCode: rec.branch?.branchCode ?? null,
+        branchName: rec.branch?.name ?? 'Unassigned / Company-level',
+        employeeCount: 0,
+        totalGrossSalary: 0,
+        totalDeductions: 0,
+        totalNetSalary: 0,
+        statusBreakdown: {},
+      };
+      grouped.set(key, entry);
+    }
+    entry.employeeCount += 1;
+    entry.totalGrossSalary = roundMoney(entry.totalGrossSalary + toMoney(rec.grossSalary));
+    entry.totalDeductions = roundMoney(entry.totalDeductions + toMoney(rec.totalDeductions));
+    entry.totalNetSalary = roundMoney(entry.totalNetSalary + toMoney(rec.netSalary));
+    entry.statusBreakdown[rec.status] = (entry.statusBreakdown[rec.status] ?? 0) + 1;
+  }
+
+  return {
+    year: query.year,
+    month: query.month,
+    items: Array.from(grouped.values()).sort((a, b) =>
+      (a.branchCode ?? 'ZZZ').localeCompare(b.branchCode ?? 'ZZZ'),
+    ),
   };
 }

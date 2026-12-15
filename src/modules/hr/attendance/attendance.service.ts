@@ -5,6 +5,8 @@ import {
   assertActorHasModulePermissionInAnyDepartment,
   assertDepartmentModulePermission,
   hasFullCompanyAuthority,
+  hasPrismaModel,
+  resolveActorBranchOrDepartmentScope,
 } from '../../../services/permission.service';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../../../utils/errors';
 import { ensureHrBootstrap } from '../hr.bootstrap';
@@ -33,6 +35,8 @@ import {
   MonthlyAttendanceQuery,
   UpdateHrSettingsInput,
 } from '../hr.validation';
+import { submitApprovalRequest } from '../../workflow/approval.service';
+import { findMatchingActiveWorkflow } from '../../workflow/workflow.service';
 
 const attendanceInclude = {
   employee: {
@@ -80,7 +84,80 @@ type AttendanceWithRelations = Prisma.AttendanceRecordGetPayload<{
   include: typeof attendanceInclude;
 }>;
 
-export function toAttendanceSummary(record: AttendanceWithRelations) {
+function buildAttendanceInclude(db: PrismaClient | Prisma.TransactionClient) {
+  return {
+    ...attendanceInclude,
+    ...(hasPrismaModel(db, 'branch')
+      ? {
+          branch: {
+            select: {
+              id: true,
+              branchCode: true,
+              name: true,
+              city: true,
+            },
+          },
+        }
+      : {}),
+  };
+}
+
+async function resolveTargetEmployeeBranchId(
+  prisma: PrismaClient,
+  companyId: string,
+  employeeId: string,
+  requestedBranchId?: string,
+): Promise<string | null> {
+  if (!hasPrismaModel(prisma, 'branch') || !hasPrismaModel(prisma, 'employeeBranchAssignment')) {
+    if (requestedBranchId) {
+      throw new ValidationError('Branch management is not available', 'BRANCH_UNAVAILABLE');
+    }
+    return null;
+  }
+
+  if (requestedBranchId) {
+    const branch = await prisma.branch.findFirst({
+      where: { id: requestedBranchId, companyId },
+      select: { id: true, isActive: true },
+    });
+    if (!branch) {
+      throw new NotFoundError('Branch not found', 'BRANCH_NOT_FOUND');
+    }
+    if (!branch.isActive) {
+      throw new ValidationError('Cannot record attendance for an inactive branch', 'INACTIVE_BRANCH');
+    }
+    const assignment = await prisma.employeeBranchAssignment.findFirst({
+      where: {
+        companyId,
+        employeeId,
+        branchId: requestedBranchId,
+        status: 'ACTIVE',
+      },
+      select: { id: true },
+    });
+    if (!assignment) {
+      throw new ValidationError(
+        'Employee is not actively assigned to the specified branch',
+        'EMPLOYEE_NOT_IN_BRANCH',
+      );
+    }
+    return requestedBranchId;
+  }
+
+  const activeAssignment = await prisma.employeeBranchAssignment.findFirst({
+    where: {
+      companyId,
+      employeeId,
+      status: 'ACTIVE',
+      branch: { isActive: true },
+    },
+    orderBy: [{ isPrimary: 'desc' }, { assignmentStartDate: 'asc' }],
+    select: { branchId: true },
+  });
+  return activeAssignment?.branchId ?? null;
+}
+
+export function toAttendanceSummary(record: AttendanceWithRelations & { branch?: any }) {
   const duration = formatWorkingHours(record.workingMinutes);
   return {
     id: record.id,
@@ -91,6 +168,7 @@ export function toAttendanceSummary(record: AttendanceWithRelations) {
     employeeEmail: record.employee.user.email,
     designation: record.employee.designation,
     department: record.department,
+    ...(record.branch !== undefined ? { branch: record.branch } : {}),
     attendanceDate: formatCalendarDate(record.attendanceDate),
     checkInAt: record.checkInAt,
     checkOutAt: record.checkOutAt,
@@ -206,6 +284,13 @@ export async function checkInAttendance(
     targetDepartmentId = input.departmentId;
   }
 
+  const targetBranchId = await resolveTargetEmployeeBranchId(
+    prisma,
+    actor.companyId,
+    employee.id,
+    input.branchId,
+  );
+
   const now = new Date();
   const attendanceDate = getCompanyCalendarDate(now, settings.timezoneOffsetMinutes);
 
@@ -255,6 +340,7 @@ export async function checkInAttendance(
         companyId: actor.companyId,
         employeeId: employee.id,
         departmentId: targetDepartmentId,
+        ...(hasPrismaModel(prisma, 'branch') ? { branchId: targetBranchId } : {}),
         attendanceDate,
         checkInAt: now,
         checkOutAt: null,
@@ -264,7 +350,7 @@ export async function checkInAttendance(
         workingMinutes: 0,
         notes: input.notes ?? null,
       },
-      include: attendanceInclude,
+      include: buildAttendanceInclude(prisma),
     });
 
     await recordAuditLog(tx, {
@@ -276,6 +362,7 @@ export async function checkInAttendance(
         employeeId: employee.id,
         employeeCode: employee.employeeCode,
         departmentId: targetDepartmentId,
+        branchId: targetBranchId,
         attendanceDate: formatCalendarDate(attendanceDate),
         checkInAt: now.toISOString(),
         isLate: lateInfo.isLate,
@@ -423,12 +510,13 @@ export async function getMyAttendanceHistory(
   };
 }
 
-async function resolveAuthorizedAttendanceDepartmentIds(
+async function resolveAuthorizedAttendanceScope(
   prisma: PrismaClient,
   actor: AuthContext,
+  requestedBranchId?: string,
   requestedDepartmentId?: string,
   action: 'READ' | 'EXPORT' = 'READ',
-): Promise<string[] | null> {
+): Promise<{ departmentIds: string[] | null; branchIds: string[] | null }> {
   if (requestedDepartmentId) {
     const dept = await prisma.department.findFirst({
       where: { id: requestedDepartmentId, companyId: actor.companyId },
@@ -437,22 +525,14 @@ async function resolveAuthorizedAttendanceDepartmentIds(
     if (!dept) {
       throw new NotFoundError('Department not found', 'DEPARTMENT_NOT_FOUND');
     }
-    if (!hasFullCompanyAuthority(actor)) {
-      await assertDepartmentModulePermission(prisma, actor, {
-        departmentId: requestedDepartmentId,
-        moduleCode: HR_MODULE_CODES.ATTENDANCE,
-        action,
-      });
-    }
-    return [requestedDepartmentId];
   }
 
-  return assertActorHasModulePermissionInAnyDepartment(
-    prisma,
-    actor,
-    HR_MODULE_CODES.ATTENDANCE,
+  return resolveActorBranchOrDepartmentScope(prisma, actor, {
+    moduleCode: HR_MODULE_CODES.ATTENDANCE,
     action,
-  );
+    requestedBranchId,
+    requestedDepartmentId,
+  });
 }
 
 export async function listAttendanceRecords(
@@ -462,12 +542,14 @@ export async function listAttendanceRecords(
 ) {
   await ensureHrBootstrap(prisma, actor.companyId);
 
-  const authorizedDeptIds = await resolveAuthorizedAttendanceDepartmentIds(
-    prisma,
-    actor,
-    query.departmentId,
-    'READ',
-  );
+  const { departmentIds: authorizedDeptIds, branchIds: authorizedBranchIds } =
+    await resolveAuthorizedAttendanceScope(
+      prisma,
+      actor,
+      query.branchId,
+      query.departmentId,
+      'READ',
+    );
 
   const dateFilter: Prisma.DateTimeFilter | undefined = query.date
     ? { equals: parseCalendarDate(query.date) }
@@ -492,6 +574,7 @@ export async function listAttendanceRecords(
           ],
         }
       : {}),
+    ...(authorizedBranchIds !== null ? { branchId: { in: authorizedBranchIds } } : {}),
     ...(query.employeeId ? { employeeId: query.employeeId } : {}),
     ...(query.status ? { status: query.status } : {}),
     ...(query.isLate !== undefined ? { isLate: query.isLate } : {}),
@@ -514,7 +597,7 @@ export async function listAttendanceRecords(
     prisma.attendanceRecord.count({ where }),
     prisma.attendanceRecord.findMany({
       where,
-      include: attendanceInclude,
+      include: buildAttendanceInclude(prisma),
       orderBy: [{ attendanceDate: 'desc' }, { checkInAt: 'desc' }, { createdAt: 'desc' }],
       skip,
       take: query.limit,
@@ -538,12 +621,14 @@ export async function getDailyAttendanceSheet(
   query: DailyAttendanceQuery,
 ) {
   const settings = await ensureHrBootstrap(prisma, actor.companyId);
-  const authorizedDeptIds = await resolveAuthorizedAttendanceDepartmentIds(
-    prisma,
-    actor,
-    query.departmentId,
-    'READ',
-  );
+  const { departmentIds: authorizedDeptIds, branchIds: authorizedBranchIds } =
+    await resolveAuthorizedAttendanceScope(
+      prisma,
+      actor,
+      query.branchId,
+      query.departmentId,
+      'READ',
+    );
 
   const targetDate = query.date
     ? parseCalendarDate(query.date)
@@ -569,6 +654,13 @@ export async function getDailyAttendanceSheet(
             { departmentId: { in: authorizedDeptIds } },
             { employeeDepartments: { some: { departmentId: { in: authorizedDeptIds } } } },
           ],
+        }
+      : {}),
+    ...(authorizedBranchIds !== null
+      ? {
+          branchAssignments: {
+            some: { branchId: { in: authorizedBranchIds }, status: 'ACTIVE' },
+          },
         }
       : {}),
   };
@@ -668,12 +760,14 @@ export async function getMonthlyAttendanceSummary(
   query: MonthlyAttendanceQuery,
 ) {
   await ensureHrBootstrap(prisma, actor.companyId);
-  const authorizedDeptIds = await resolveAuthorizedAttendanceDepartmentIds(
-    prisma,
-    actor,
-    query.departmentId,
-    'READ',
-  );
+  const { departmentIds: authorizedDeptIds, branchIds: authorizedBranchIds } =
+    await resolveAuthorizedAttendanceScope(
+      prisma,
+      actor,
+      query.branchId,
+      query.departmentId,
+      'READ',
+    );
 
   const { startDate, endDate, daysInMonth } = getMonthDateRange(query.year, query.month);
   const allDates = enumerateCalendarDates(startDate, endDate);
@@ -689,6 +783,13 @@ export async function getMonthlyAttendanceSummary(
               { departmentId: { in: authorizedDeptIds } },
               { employeeDepartments: { some: { departmentId: { in: authorizedDeptIds } } } },
             ],
+          }
+        : {}),
+      ...(authorizedBranchIds !== null
+        ? {
+            branchAssignments: {
+              some: { branchId: { in: authorizedBranchIds }, status: 'ACTIVE' },
+            },
           }
         : {}),
     },
@@ -822,12 +923,14 @@ export async function generateAttendanceReport(
 ) {
   const settings = await ensureHrBootstrap(prisma, actor.companyId);
   const action = query.format === 'csv' ? 'EXPORT' : 'READ';
-  const authorizedDeptIds = await resolveAuthorizedAttendanceDepartmentIds(
-    prisma,
-    actor,
-    query.departmentId,
-    action,
-  );
+  const { departmentIds: authorizedDeptIds, branchIds: authorizedBranchIds } =
+    await resolveAuthorizedAttendanceScope(
+      prisma,
+      actor,
+      query.branchId,
+      query.departmentId,
+      action,
+    );
 
   let startDate: Date;
   let endDate: Date;
@@ -859,6 +962,13 @@ export async function generateAttendanceReport(
               { departmentId: { in: authorizedDeptIds } },
               { employeeDepartments: { some: { departmentId: { in: authorizedDeptIds } } } },
             ],
+          }
+        : {}),
+      ...(authorizedBranchIds !== null
+        ? {
+            branchAssignments: {
+              some: { branchId: { in: authorizedBranchIds }, status: 'ACTIVE' },
+            },
           }
         : {}),
     },
@@ -1020,14 +1130,21 @@ export async function markAttendanceRecord(
     throw new NotFoundError('Employee not found', 'EMPLOYEE_NOT_FOUND');
   }
 
+  const targetBranchId = await resolveTargetEmployeeBranchId(
+    prisma,
+    actor.companyId,
+    employee.id,
+    input.branchId,
+  );
+
   if (!hasFullCompanyAuthority(actor)) {
-    await assertActorHasModulePermissionInAnyDepartment(
-      prisma,
-      actor,
-      HR_MODULE_CODES.ATTENDANCE,
-      'WRITE',
-      getEmployeeDepartmentIds(employee),
-    );
+    await resolveActorBranchOrDepartmentScope(prisma, actor, {
+      moduleCode: HR_MODULE_CODES.ATTENDANCE,
+      action: 'WRITE',
+      requestedBranchId: input.branchId,
+      candidateBranchIds: targetBranchId ? [targetBranchId] : undefined,
+      candidateDepartmentIds: getEmployeeDepartmentIds(employee),
+    });
   }
 
   const attendanceDate = parseCalendarDate(input.attendanceDate);
@@ -1071,6 +1188,7 @@ export async function markAttendanceRecord(
           companyId: actor.companyId,
           employeeId: employee.id,
           departmentId: employee.departmentId,
+          ...(hasPrismaModel(prisma, 'branch') ? { branchId: targetBranchId } : {}),
           attendanceDate,
           checkInAt,
           checkOutAt,
@@ -1084,7 +1202,7 @@ export async function markAttendanceRecord(
           correctedById: actor.userId,
           correctedAt: new Date(),
         },
-        include: attendanceInclude,
+        include: buildAttendanceInclude(prisma),
       });
 
       await recordAuditLog(tx, {
@@ -1115,6 +1233,114 @@ export async function markAttendanceRecord(
   }
 }
 
+export async function finalizeAttendanceCorrectionTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    companyId: string;
+    actorUserId: string;
+    attendanceId: string;
+    input: CorrectAttendanceInput;
+    context?: RequestContext;
+  },
+) {
+  const settings = await tx.hrSettings.findUnique({
+    where: { companyId: params.companyId },
+  });
+  const workStartTime = settings?.workStartTime ?? '09:30';
+  const lateGraceMinutes = settings?.lateGraceMinutes ?? 15;
+  const timezoneOffsetMinutes = settings?.timezoneOffsetMinutes ?? 330;
+
+  const existing = await tx.attendanceRecord.findFirst({
+    where: { id: params.attendanceId, companyId: params.companyId },
+    include: attendanceInclude,
+  });
+  if (!existing) {
+    throw new NotFoundError('Attendance record not found', 'ATTENDANCE_NOT_FOUND');
+  }
+
+  const nextCheckInAt =
+    params.input.checkInAt !== undefined ? params.input.checkInAt : existing.checkInAt;
+  const nextCheckOutAt =
+    params.input.checkOutAt !== undefined ? params.input.checkOutAt : existing.checkOutAt;
+
+  if (nextCheckInAt && nextCheckOutAt && nextCheckOutAt < nextCheckInAt) {
+    throw new ValidationError('checkOutAt cannot be earlier than checkInAt', 'INVALID_TIME_RANGE');
+  }
+
+  const nextWorkingMinutes = computeWorkingMinutes(nextCheckInAt, nextCheckOutAt);
+
+  let nextIsLate = existing.isLate;
+  let nextLateMinutes = existing.lateMinutes;
+  if (params.input.isLate !== undefined || params.input.lateMinutes !== undefined) {
+    nextIsLate = params.input.isLate ?? (params.input.lateMinutes ? params.input.lateMinutes > 0 : false);
+    nextLateMinutes = params.input.lateMinutes ?? (nextIsLate ? Math.max(1, existing.lateMinutes) : 0);
+  } else if (params.input.checkInAt !== undefined) {
+    const recomputed = nextCheckInAt
+      ? computeLateArrival({
+          checkInAt: nextCheckInAt,
+          attendanceDate: existing.attendanceDate,
+          workStartTime,
+          lateGraceMinutes,
+          timezoneOffsetMinutes,
+        })
+      : { isLate: false, lateMinutes: 0 };
+    nextIsLate = recomputed.isLate;
+    nextLateMinutes = recomputed.lateMinutes;
+  }
+
+  const record = await tx.attendanceRecord.update({
+    where: { id: existing.id },
+    data: {
+      checkInAt: nextCheckInAt,
+      checkOutAt: nextCheckOutAt,
+      ...(params.input.status !== undefined ? { status: params.input.status } : {}),
+      isLate: nextIsLate,
+      lateMinutes: nextLateMinutes,
+      workingMinutes: nextWorkingMinutes,
+      ...(params.input.notes !== undefined ? { notes: params.input.notes } : {}),
+      isCorrected: true,
+      correctionReason: params.input.correctionReason,
+      correctedById: params.actorUserId,
+      correctedAt: new Date(),
+    },
+    include: attendanceInclude,
+  });
+
+  await recordAuditLog(tx, {
+    actorId: params.actorUserId,
+    action: 'ATTENDANCE_CORRECTED',
+    entityType: 'ATTENDANCE',
+    entityId: existing.id,
+    metadata: {
+      employeeId: existing.employeeId,
+      employeeCode: existing.employee.employeeCode,
+      attendanceDate: formatCalendarDate(existing.attendanceDate),
+      correctionReason: params.input.correctionReason,
+      previous: {
+        checkInAt: existing.checkInAt?.toISOString() ?? null,
+        checkOutAt: existing.checkOutAt?.toISOString() ?? null,
+        status: existing.status,
+        isLate: existing.isLate,
+        lateMinutes: existing.lateMinutes,
+        workingMinutes: existing.workingMinutes,
+        notes: existing.notes,
+      },
+      current: {
+        checkInAt: record.checkInAt?.toISOString() ?? null,
+        checkOutAt: record.checkOutAt?.toISOString() ?? null,
+        status: record.status,
+        isLate: record.isLate,
+        lateMinutes: record.lateMinutes,
+        workingMinutes: record.workingMinutes,
+        notes: record.notes,
+      },
+    },
+    context: params.context,
+  });
+
+  return record;
+}
+
 export async function correctAttendanceRecord(
   prisma: PrismaClient,
   actor: AuthContext,
@@ -1122,7 +1348,7 @@ export async function correctAttendanceRecord(
   input: CorrectAttendanceInput,
   context?: RequestContext,
 ) {
-  const settings = await ensureHrBootstrap(prisma, actor.companyId);
+  await ensureHrBootstrap(prisma, actor.companyId);
 
   const existing = await prisma.attendanceRecord.findFirst({
     where: { id: attendanceId, companyId: actor.companyId },
@@ -1133,18 +1359,18 @@ export async function correctAttendanceRecord(
     throw new NotFoundError('Attendance record not found', 'ATTENDANCE_NOT_FOUND');
   }
 
-  if (!hasFullCompanyAuthority(actor)) {
+  const recBranchId = (existing as { branchId?: string | null }).branchId ?? null;
+  if (!hasFullCompanyAuthority(actor) && existing.employee.userId !== actor.userId) {
     const deptIds = getEmployeeDepartmentIds({
       departmentId: existing.departmentId,
       employeeDepartments: existing.employee.employeeDepartments,
     });
-    await assertActorHasModulePermissionInAnyDepartment(
-      prisma,
-      actor,
-      HR_MODULE_CODES.ATTENDANCE,
-      'EDIT',
-      deptIds,
-    );
+    await resolveActorBranchOrDepartmentScope(prisma, actor, {
+      moduleCode: HR_MODULE_CODES.ATTENDANCE,
+      action: 'EDIT',
+      candidateBranchIds: recBranchId ? [recBranchId] : undefined,
+      candidateDepartmentIds: deptIds,
+    });
   }
 
   const nextCheckInAt =
@@ -1156,80 +1382,73 @@ export async function correctAttendanceRecord(
     throw new ValidationError('checkOutAt cannot be earlier than checkInAt', 'INVALID_TIME_RANGE');
   }
 
-  const nextWorkingMinutes = computeWorkingMinutes(nextCheckInAt, nextCheckOutAt);
+  if (hasPrismaModel(prisma, 'workflow')) {
+    const matchedWorkflow = await findMatchingActiveWorkflow(prisma, {
+      companyId: actor.companyId,
+      applicableModule: HR_MODULE_CODES.ATTENDANCE,
+      requestType: 'ATTENDANCE_CORRECTION',
+      branchId: recBranchId,
+      departmentId: existing.departmentId,
+    });
 
-  let nextIsLate = existing.isLate;
-  let nextLateMinutes = existing.lateMinutes;
-  if (input.isLate !== undefined || input.lateMinutes !== undefined) {
-    nextIsLate = input.isLate ?? (input.lateMinutes ? input.lateMinutes > 0 : false);
-    nextLateMinutes = input.lateMinutes ?? (nextIsLate ? Math.max(1, existing.lateMinutes) : 0);
-  } else if (input.checkInAt !== undefined) {
-    const recomputed = nextCheckInAt
-      ? computeLateArrival({
-          checkInAt: nextCheckInAt,
-          attendanceDate: existing.attendanceDate,
-          workStartTime: settings.workStartTime,
-          lateGraceMinutes: settings.lateGraceMinutes,
-          timezoneOffsetMinutes: settings.timezoneOffsetMinutes,
-        })
-      : { isLate: false, lateMinutes: 0 };
-    nextIsLate = recomputed.isLate;
-    nextLateMinutes = recomputed.lateMinutes;
+    if (matchedWorkflow) {
+      const approval = await submitApprovalRequest(
+        prisma,
+        {},
+        actor,
+        {
+          workflowId: matchedWorkflow.id,
+          sourceModule: HR_MODULE_CODES.ATTENDANCE,
+          requestType: 'ATTENDANCE_CORRECTION',
+          sourceRecordId: existing.id,
+          branchId: recBranchId,
+          departmentId: existing.departmentId,
+          description: `Attendance correction (${formatCalendarDate(existing.attendanceDate)}): ${input.correctionReason}`,
+          requestPayload: {
+            checkInAt: input.checkInAt !== undefined ? input.checkInAt?.toISOString() ?? null : undefined,
+            checkOutAt: input.checkOutAt !== undefined ? input.checkOutAt?.toISOString() ?? null : undefined,
+            status: input.status,
+            isLate: input.isLate,
+            lateMinutes: input.lateMinutes,
+            notes: input.notes,
+            correctionReason: input.correctionReason,
+          },
+          asDraft: false,
+        },
+        context,
+      );
+
+      return {
+        ...toAttendanceSummary(existing),
+        pendingApproval: true,
+        approvalRequestId: approval.id,
+        approvalRequestCode: approval.requestCode,
+      };
+    }
   }
 
-  const updated = await prisma.$transaction(async (tx) => {
-    const record = await tx.attendanceRecord.update({
-      where: { id: existing.id },
-      data: {
-        checkInAt: nextCheckInAt,
-        checkOutAt: nextCheckOutAt,
-        ...(input.status !== undefined ? { status: input.status } : {}),
-        isLate: nextIsLate,
-        lateMinutes: nextLateMinutes,
-        workingMinutes: nextWorkingMinutes,
-        ...(input.notes !== undefined ? { notes: input.notes } : {}),
-        isCorrected: true,
-        correctionReason: input.correctionReason,
-        correctedById: actor.userId,
-        correctedAt: new Date(),
-      },
-      include: attendanceInclude,
+  if (existing.employee.userId === actor.userId && !hasFullCompanyAuthority(actor)) {
+    const deptIds = getEmployeeDepartmentIds({
+      departmentId: existing.departmentId,
+      employeeDepartments: existing.employee.employeeDepartments,
     });
+    await resolveActorBranchOrDepartmentScope(prisma, actor, {
+      moduleCode: HR_MODULE_CODES.ATTENDANCE,
+      action: 'EDIT',
+      candidateBranchIds: recBranchId ? [recBranchId] : undefined,
+      candidateDepartmentIds: deptIds,
+    });
+  }
 
-    await recordAuditLog(tx, {
-      actorId: actor.userId,
-      action: 'ATTENDANCE_CORRECTED',
-      entityType: 'ATTENDANCE',
-      entityId: existing.id,
-      metadata: {
-        employeeId: existing.employeeId,
-        employeeCode: existing.employee.employeeCode,
-        attendanceDate: formatCalendarDate(existing.attendanceDate),
-        correctionReason: input.correctionReason,
-        previous: {
-          checkInAt: existing.checkInAt?.toISOString() ?? null,
-          checkOutAt: existing.checkOutAt?.toISOString() ?? null,
-          status: existing.status,
-          isLate: existing.isLate,
-          lateMinutes: existing.lateMinutes,
-          workingMinutes: existing.workingMinutes,
-          notes: existing.notes,
-        },
-        current: {
-          checkInAt: record.checkInAt?.toISOString() ?? null,
-          checkOutAt: record.checkOutAt?.toISOString() ?? null,
-          status: record.status,
-          isLate: record.isLate,
-          lateMinutes: record.lateMinutes,
-          workingMinutes: record.workingMinutes,
-          notes: record.notes,
-        },
-      },
+  const updated = await prisma.$transaction((tx) =>
+    finalizeAttendanceCorrectionTx(tx, {
+      companyId: actor.companyId,
+      actorUserId: actor.userId,
+      attendanceId: existing.id,
+      input,
       context,
-    });
-
-    return record;
-  });
+    }),
+  );
 
   return toAttendanceSummary(updated);
 }

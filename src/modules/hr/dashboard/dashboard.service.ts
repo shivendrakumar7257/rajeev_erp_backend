@@ -1,9 +1,11 @@
 import { AttendanceStatus, LeaveRequestStatus, Prisma, PrismaClient } from '@prisma/client';
 import { AuthContext } from '../../../middleware/auth.middleware';
 import {
+  assertActorHasBranchModulePermission,
   assertActorHasModulePermissionInAnyDepartment,
-  assertDepartmentModulePermission,
   hasFullCompanyAuthority,
+  hasPrismaModel,
+  resolveActorBranchOrDepartmentScope,
 } from '../../../services/permission.service';
 import { NotFoundError } from '../../../utils/errors';
 import { ensureHrBootstrap } from '../hr.bootstrap';
@@ -34,6 +36,8 @@ export async function getHrDashboard(
   const settings = await ensureHrBootstrap(prisma, actor.companyId);
 
   let scopedDepartmentIds: string[] | null = null;
+  let scopedBranchIds: string[] | null = null;
+
   if (query.departmentId) {
     const dept = await prisma.department.findFirst({
       where: { id: query.departmentId, companyId: actor.companyId },
@@ -42,22 +46,16 @@ export async function getHrDashboard(
     if (!dept) {
       throw new NotFoundError('Department not found', 'DEPARTMENT_NOT_FOUND');
     }
-    if (!hasFullCompanyAuthority(actor)) {
-      await assertDepartmentModulePermission(prisma, actor, {
-        departmentId: query.departmentId,
-        moduleCode: HR_MODULE_CODES.DASHBOARD,
-        action: 'READ',
-      });
-    }
-    scopedDepartmentIds = [query.departmentId];
-  } else {
-    scopedDepartmentIds = await assertActorHasModulePermissionInAnyDepartment(
-      prisma,
-      actor,
-      HR_MODULE_CODES.DASHBOARD,
-      'READ',
-    );
   }
+
+  const scope = await resolveActorBranchOrDepartmentScope(prisma, actor, {
+    moduleCode: HR_MODULE_CODES.DASHBOARD,
+    action: 'READ',
+    requestedBranchId: query.branchId,
+    requestedDepartmentId: query.departmentId,
+  });
+  scopedDepartmentIds = scope.departmentIds;
+  scopedBranchIds = scope.branchIds;
 
   const targetDate = query.date
     ? parseCalendarDate(query.date)
@@ -74,10 +72,23 @@ export async function getHrDashboard(
         }
       : {};
 
+  const employeeBranchScope: Prisma.EmployeeWhereInput =
+    scopedBranchIds !== null
+      ? {
+          branchAssignments: {
+            some: {
+              branchId: { in: scopedBranchIds },
+              status: 'ACTIVE',
+            },
+          },
+        }
+      : {};
+
   const employeesInScope = await prisma.employee.findMany({
     where: {
       companyId: actor.companyId,
       ...employeeDeptScope,
+      ...employeeBranchScope,
     },
     include: {
       user: {
@@ -368,5 +379,60 @@ export async function getHrDashboard(
         })),
     },
     pendingLeaveApprovals,
+    monthlyPayrollSummary: await (async () => {
+      if (!hasPrismaModel(prisma, 'payrollRecord')) {
+        return null;
+      }
+      let canReadPayroll = hasFullCompanyAuthority(actor);
+      if (!canReadPayroll) {
+        try {
+          if (scopedBranchIds && scopedBranchIds.length > 0) {
+            await assertActorHasBranchModulePermission(
+              prisma,
+              actor,
+              HR_MODULE_CODES.PAYROLL,
+              'READ',
+              scopedBranchIds,
+            );
+          } else {
+            await assertActorHasModulePermissionInAnyDepartment(
+              prisma,
+              actor,
+              HR_MODULE_CODES.PAYROLL,
+              'READ',
+              scopedDepartmentIds ?? undefined,
+            );
+          }
+          canReadPayroll = true;
+        } catch {
+          canReadPayroll = false;
+        }
+      }
+      if (!canReadPayroll) return null;
+
+      const payYear = targetDate.getUTCFullYear();
+      const payMonth = targetDate.getUTCMonth() + 1;
+      const records = await prisma.payrollRecord.findMany({
+        where: {
+          companyId: actor.companyId,
+          year: payYear,
+          month: payMonth,
+          ...(scopedEmployeeIds.length > 0 ? { employeeId: { in: scopedEmployeeIds } } : { employeeId: { in: [] } }),
+        },
+        select: {
+          grossSalary: true,
+          totalDeductions: true,
+          netSalary: true,
+        },
+      });
+      return {
+        year: payYear,
+        month: payMonth,
+        recordCount: records.length,
+        totalGrossSalary: Number(records.reduce((s, r) => s + Number(r.grossSalary), 0).toFixed(2)),
+        totalDeductions: Number(records.reduce((s, r) => s + Number(r.totalDeductions), 0).toFixed(2)),
+        totalNetSalary: Number(records.reduce((s, r) => s + Number(r.netSalary), 0).toFixed(2)),
+      };
+    })(),
   };
 }

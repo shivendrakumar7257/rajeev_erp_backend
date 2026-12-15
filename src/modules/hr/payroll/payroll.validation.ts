@@ -111,6 +111,7 @@ export const listSalaryStructuresQuerySchema = z.object({
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().positive().max(100).default(20),
   departmentId: uuidSchema.optional(),
+  branchId: uuidSchema.optional(),
   employeeId: uuidSchema.optional(),
   isActive: booleanQuerySchema,
   search: z.string().trim().max(120).optional(),
@@ -122,6 +123,7 @@ export const processPayrollSchema = z.object({
   year: z.coerce.number().int().min(2000).max(2100),
   month: z.coerce.number().int().min(1).max(12),
   departmentId: uuidSchema.optional(),
+  branchId: uuidSchema.optional(),
   employeeIds: z.array(uuidSchema).min(1).max(500).optional(),
   initialStatus: z.enum(['DRAFT', 'PROCESSED']).default('PROCESSED'),
   includeDeductionRuleIds: z.array(uuidSchema).max(50).optional(),
@@ -158,6 +160,7 @@ export const listPayrollRunsQuerySchema = z.object({
   year: z.coerce.number().int().min(2000).max(2100).optional(),
   month: z.coerce.number().int().min(1).max(12).optional(),
   departmentId: uuidSchema.optional(),
+  branchId: uuidSchema.optional(),
   status: payrollStatusSchema.optional(),
 });
 
@@ -169,6 +172,7 @@ export const listPayrollRecordsQuerySchema = z.object({
   year: z.coerce.number().int().min(2000).max(2100).optional(),
   month: z.coerce.number().int().min(1).max(12).optional(),
   departmentId: uuidSchema.optional(),
+  branchId: uuidSchema.optional(),
   employeeId: uuidSchema.optional(),
   payrollRunId: uuidSchema.optional(),
   status: payrollStatusSchema.optional(),

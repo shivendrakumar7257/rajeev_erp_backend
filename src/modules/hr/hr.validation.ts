@@ -34,6 +34,7 @@ const isoTimestampSchema = z
 
 export const hrDashboardQuerySchema = z.object({
   departmentId: uuidSchema.optional(),
+  branchId: uuidSchema.optional(),
   date: calendarDateStringSchema.optional(),
   recentLimit: z.coerce.number().int().positive().max(50).default(10),
 });
@@ -66,6 +67,7 @@ export type UpdateHrSettingsInput = z.infer<typeof updateHrSettingsSchema>;
 export const attendanceCheckInSchema = z.object({
   notes: z.string().trim().max(500).optional(),
   departmentId: uuidSchema.optional(),
+  branchId: uuidSchema.optional(),
 });
 
 export type AttendanceCheckInInput = z.infer<typeof attendanceCheckInSchema>;
@@ -83,6 +85,7 @@ export const listAttendanceQuerySchema = z.object({
   limit: z.coerce.number().int().positive().max(100).default(20),
   employeeId: uuidSchema.optional(),
   departmentId: uuidSchema.optional(),
+  branchId: uuidSchema.optional(),
   status: attendanceStatusSchema.optional(),
   isLate: booleanQuerySchema,
   date: calendarDateStringSchema.optional(),
@@ -96,6 +99,7 @@ export type ListAttendanceQuery = z.infer<typeof listAttendanceQuerySchema>;
 export const dailyAttendanceQuerySchema = z.object({
   date: calendarDateStringSchema.optional(),
   departmentId: uuidSchema.optional(),
+  branchId: uuidSchema.optional(),
   status: attendanceStatusSchema.optional(),
   search: z.string().trim().max(120).optional(),
 });
@@ -106,6 +110,7 @@ export const monthlyAttendanceQuerySchema = z.object({
   year: z.coerce.number().int().min(2000).max(2100),
   month: z.coerce.number().int().min(1).max(12),
   departmentId: uuidSchema.optional(),
+  branchId: uuidSchema.optional(),
   employeeId: uuidSchema.optional(),
 });
 
@@ -117,6 +122,7 @@ export const attendanceReportQuerySchema = z.object({
   year: z.coerce.number().int().min(2000).max(2100).optional(),
   month: z.coerce.number().int().min(1).max(12).optional(),
   departmentId: uuidSchema.optional(),
+  branchId: uuidSchema.optional(),
   employeeId: uuidSchema.optional(),
   format: z.enum(['json', 'csv']).default('json'),
 });
@@ -152,6 +158,7 @@ export type CorrectAttendanceInput = z.infer<typeof correctAttendanceSchema>;
 
 export const markAttendanceSchema = z.object({
   employeeId: uuidSchema,
+  branchId: uuidSchema.optional(),
   attendanceDate: calendarDateStringSchema,
   checkInAt: isoTimestampSchema.nullable().optional(),
   checkOutAt: isoTimestampSchema.nullable().optional(),
@@ -213,6 +220,7 @@ export type AllocateLeaveBalanceInput = z.infer<typeof allocateLeaveBalanceSchem
 export const listLeaveBalancesQuerySchema = z.object({
   employeeId: uuidSchema.optional(),
   departmentId: uuidSchema.optional(),
+  branchId: uuidSchema.optional(),
   year: z.coerce.number().int().min(2000).max(2100).optional(),
 });
 
@@ -220,6 +228,7 @@ export type ListLeaveBalancesQuery = z.infer<typeof listLeaveBalancesQuerySchema
 
 export const createLeaveRequestSchema = z.object({
   employeeId: uuidSchema.optional(),
+  branchId: uuidSchema.optional(),
   leaveTypeId: uuidSchema,
   startDate: calendarDateStringSchema,
   endDate: calendarDateStringSchema,
@@ -260,6 +269,7 @@ export const listLeaveRequestsQuerySchema = z.object({
   limit: z.coerce.number().int().positive().max(100).default(20),
   employeeId: uuidSchema.optional(),
   departmentId: uuidSchema.optional(),
+  branchId: uuidSchema.optional(),
   leaveTypeId: uuidSchema.optional(),
   status: leaveRequestStatusSchema.optional(),
   startDate: calendarDateStringSchema.optional(),

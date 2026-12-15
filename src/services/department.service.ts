@@ -15,6 +15,7 @@ export interface DepartmentSummary {
   name: string;
   code: string | null;
   description: string | null;
+  headEmployeeId?: string | null;
   isActive: boolean;
   employeeCount: number;
   createdById: string | null;
@@ -35,12 +36,14 @@ type DepartmentWithCount = Department & {
 };
 
 export function toDepartmentSummary(department: DepartmentWithCount): DepartmentSummary {
+  const rec = department as DepartmentWithCount & { headEmployeeId?: string | null };
   return {
     id: department.id,
     companyId: department.companyId,
     name: department.name,
     code: department.code,
     description: department.description,
+    ...(rec.headEmployeeId !== undefined ? { headEmployeeId: rec.headEmployeeId } : {}),
     isActive: department.isActive,
     employeeCount:
       department._count?.employeeDepartments ?? department._count?.employees ?? 0,
@@ -114,12 +117,23 @@ export async function createDepartment(
     const created = await prisma.$transaction(async (tx) => {
       await ensureDepartmentUnique(tx, actor.companyId, input.name, input.code);
 
+      if (input.headEmployeeId) {
+        const headEmp = await tx.employee.findFirst({
+          where: { id: input.headEmployeeId, companyId: actor.companyId },
+          include: { user: { select: { isActive: true } } },
+        });
+        if (!headEmp || !headEmp.user.isActive) {
+          throw new NotFoundError('Active department head employee not found', 'EMPLOYEE_NOT_FOUND');
+        }
+      }
+
       const department = await tx.department.create({
         data: {
           companyId: actor.companyId,
           name: input.name,
           code: input.code ?? null,
           description: input.description ?? null,
+          ...(input.headEmployeeId !== undefined ? { headEmployeeId: input.headEmployeeId } : {}),
           isActive: true,
           createdById: actor.userId,
           updatedById: actor.userId,
@@ -266,12 +280,23 @@ export async function updateDepartment(
     const updated = await prisma.$transaction(async (tx) => {
       await ensureDepartmentUnique(tx, actor.companyId, input.name, input.code, existing.id);
 
+      if (input.headEmployeeId) {
+        const headEmp = await tx.employee.findFirst({
+          where: { id: input.headEmployeeId, companyId: actor.companyId },
+          include: { user: { select: { isActive: true } } },
+        });
+        if (!headEmp || !headEmp.user.isActive) {
+          throw new NotFoundError('Active department head employee not found', 'EMPLOYEE_NOT_FOUND');
+        }
+      }
+
       const department = await tx.department.update({
         where: { id: existing.id },
         data: {
           ...(input.name !== undefined ? { name: input.name } : {}),
           ...(input.code !== undefined ? { code: input.code } : {}),
           ...(input.description !== undefined ? { description: input.description } : {}),
+          ...(input.headEmployeeId !== undefined ? { headEmployeeId: input.headEmployeeId } : {}),
           ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
           updatedById: actor.userId,
         },

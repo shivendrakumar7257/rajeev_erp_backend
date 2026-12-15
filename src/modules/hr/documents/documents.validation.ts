@@ -76,6 +76,7 @@ export const listEmployeeDocumentsQuerySchema = z.object({
   limit: z.coerce.number().int().positive().max(100).default(20),
   employeeId: uuidSchema.optional(),
   departmentId: uuidSchema.optional(),
+  branchId: uuidSchema.optional(),
   categoryId: uuidSchema.optional(),
   categoryCode: categoryCodeSchema.optional(),
   search: z.string().trim().max(120).optional(),

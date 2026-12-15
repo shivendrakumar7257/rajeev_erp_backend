@@ -9,7 +9,18 @@ import { createEmployeeRouter } from './routes/employee.routes';
 import { createModuleRouter } from './routes/module.routes';
 import { createPermissionRouter } from './routes/permission.routes';
 import { createRoleRouter } from './routes/role.routes';
+import { createBranchRouter } from './modules/branch/branch.routes';
+import { createConsultationFeeRouter } from './modules/branch/consultation-fee.routes';
+import { createDesignationRouter } from './modules/branch/designation.routes';
 import { createHrRouter } from './modules/hr/hr.routes';
+import { registerBuiltinApprovalHandlers } from './modules/workflow/hr-approval-handlers';
+import { registerRecruitmentApprovalHandlers } from './modules/recruitment/recruitment-approval-handlers';
+import {
+  createApprovalsRouter,
+  createNotificationsRouter,
+  createTasksRouter,
+  createWorkflowConfigRouter,
+} from './modules/workflow/workflow.routes';
 import { createDefaultEmailSender, EmailSender } from './services/email.service';
 import { OtpSender } from './services/otp.service';
 import { createDefaultSmsSender, SmsOtpSender, SmsSender } from './services/sms.service';
@@ -31,6 +42,8 @@ export function createApp({
   smsSender = createDefaultSmsSender(),
 }: CreateAppOptions): Express {
   const resolvedOtpSender = otpSender ?? new SmsOtpSender(smsSender);
+  registerBuiltinApprovalHandlers();
+  registerRecruitmentApprovalHandlers();
   const app = express();
 
   app.set('trust proxy', 1);
@@ -49,7 +62,14 @@ export function createApp({
   app.use('/api/admins', createAdminRouter(prisma, emailSender));
   app.use('/api/departments', createDepartmentRouter(prisma));
   app.use('/api/employees', createEmployeeRouter(prisma, emailSender, smsSender));
+  app.use('/api/branches', createBranchRouter(prisma));
+  app.use('/api/designations', createDesignationRouter(prisma));
+  app.use('/api/consultation-fees', createConsultationFeeRouter(prisma));
   app.use('/api/hr', createHrRouter(prisma, emailSender, smsSender));
+  app.use('/api/workflows', createWorkflowConfigRouter(prisma, { emailSender, smsSender }));
+  app.use('/api/approvals', createApprovalsRouter(prisma, { emailSender, smsSender }));
+  app.use('/api/tasks', createTasksRouter(prisma, { emailSender, smsSender }));
+  app.use('/api/notifications', createNotificationsRouter(prisma));
   app.use('/api/modules', createModuleRouter(prisma));
   app.use('/api/roles', createRoleRouter(prisma));
   app.use('/api/permissions', createPermissionRouter(prisma));

@@ -1,5 +1,7 @@
 import { Prisma, PrismaClient } from '@prisma/client';
 import { DbClient } from '../../services/audit.service';
+import { ensureSystemModulesBootstrap } from '../../services/module-registry.service';
+import { hasPrismaModel } from '../../services/permission.service';
 import {
   DEFAULT_DOCUMENT_CATEGORIES,
   DEFAULT_HR_MODULES,
@@ -137,6 +139,10 @@ export async function ensureHrBootstrap(db: PrismaClient | DbClient, companyId: 
         }
       }
     }
+  }
+
+  if (hasPrismaModel(db, 'moduleFeature')) {
+    await ensureSystemModulesBootstrap(db, companyId);
   }
 
   bootstrappedCompanies.add(companyId);

@@ -7,6 +7,7 @@ import { parseWithSchema, uuidSchema } from '../../../utils/validation';
 import {
   createDeductionRule,
   deleteDeductionRule,
+  getBranchWisePayrollReport,
   getMyPayrollRecords,
   getMySalaryStructure,
   getOrGenerateSalarySlip,
@@ -208,6 +209,24 @@ export function createPayrollRouter(prisma: PrismaClient): Router {
     try {
       const query = parseWithSchema(listPayrollRunsQuerySchema, req.query);
       const result = await listPayrollRuns(prisma, req.auth!, query);
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/reports/branch-wise', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const query = parseWithSchema(
+        listPayrollRecordsQuerySchema
+          .pick({ year: true, month: true, branchId: true })
+          .extend({
+            year: listPayrollRecordsQuerySchema.shape.year.unwrap(),
+            month: listPayrollRecordsQuerySchema.shape.month.unwrap(),
+          }),
+        req.query,
+      );
+      const result = await getBranchWisePayrollReport(prisma, req.auth!, query);
       res.json(result);
     } catch (error) {
       next(error);

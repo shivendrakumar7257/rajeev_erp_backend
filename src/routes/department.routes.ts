@@ -10,6 +10,7 @@ import {
   updateDepartment,
 } from '../services/department.service';
 import { listEmployees } from '../services/employee.service';
+import { listDepartmentBranches } from '../modules/branch/branch.service';
 import {
   createDepartmentSchema,
   listDepartmentsQuerySchema,
@@ -116,6 +117,16 @@ export function createDepartmentRouter(prisma: PrismaClient): Router {
         ...query,
         departmentId,
       });
+      res.json(result);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.get('/:id/branches', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const departmentId = parseWithSchema(uuidSchema, req.params.id);
+      const result = await listDepartmentBranches(prisma, req.auth!, departmentId);
       res.json(result);
     } catch (error) {
       next(error);

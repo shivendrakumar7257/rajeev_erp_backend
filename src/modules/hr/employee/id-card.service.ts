@@ -9,6 +9,7 @@ import {
   assertActorHasModulePermissionInAnyDepartment,
   checkDepartmentModulePermission,
   hasFullCompanyAuthority,
+  hasPrismaModel,
 } from '../../../services/permission.service';
 import { extractManagedStorageKey, storageService } from '../../../services/storage.service';
 import { ForbiddenError, NotFoundError, ValidationError } from '../../../utils/errors';
@@ -110,6 +111,13 @@ export interface EmployeeIdCardPayload {
       name: string;
       code: string | null;
     };
+    primaryBranch?: {
+      id: string;
+      branchCode: string;
+      name: string;
+      city: string;
+      state: string;
+    } | null;
   };
   company: {
     id: string;
@@ -149,6 +157,19 @@ async function loadEmployeeForIdCard(prisma: PrismaClient, companyId: string, em
       employeeDepartments: {
         include: { department: true },
       },
+      ...(hasPrismaModel(prisma, 'employeeBranchAssignment')
+        ? {
+            branchAssignments: {
+              where: { status: 'ACTIVE' as const },
+              include: {
+                branch: {
+                  select: { id: true, branchCode: true, name: true, city: true, state: true },
+                },
+              },
+              orderBy: { isPrimary: 'desc' as const },
+            },
+          }
+        : {}),
     },
   });
 
@@ -222,9 +243,12 @@ export async function getEmployeeIdCard(
   actor: AuthContext,
   employeeId: string,
   context?: RequestContext,
+  options?: { skipPermissionCheck?: boolean },
 ): Promise<EmployeeIdCardPayload> {
   const employee = await loadEmployeeForIdCard(prisma, actor.companyId, employeeId);
-  await assertCanAccessIdCard(prisma, actor, employee, true);
+  if (!options?.skipPermissionCheck) {
+    await assertCanAccessIdCard(prisma, actor, employee, true);
+  }
 
   const qrPayload = buildQrScanPayload(employee.id, employee.employeeCode);
   const qrCodeDataUrl = await QRCode.toDataURL(qrPayload, {
@@ -246,6 +270,17 @@ export async function getEmployeeIdCard(
     context,
   });
 
+  const branchAssignments = (employee as any).branchAssignments as
+    | Array<{
+        isPrimary: boolean;
+        branch: { id: string; branchCode: string; name: string; city: string; state: string };
+      }>
+    | undefined;
+  const primaryBranch =
+    branchAssignments && branchAssignments.length > 0
+      ? (branchAssignments.find((b) => b.isPrimary) ?? branchAssignments[0]).branch
+      : null;
+
   return {
     employee: {
       id: employee.id,
@@ -263,6 +298,7 @@ export async function getEmployeeIdCard(
         name: employee.department.name,
         code: employee.department.code,
       },
+      ...(branchAssignments !== undefined ? { primaryBranch } : {}),
     },
     company: {
       id: employee.company.id,
@@ -304,6 +340,17 @@ export async function renderEmployeeIdCardDownload(
   const embeddedPhoto = await resolveEmbeddedPhotoDataUri(employee.photoUrl);
   const joiningDate = formatCalendarDate(employee.joiningDate ?? employee.createdAt);
   const initials = getInitials(employee.user.name);
+  const branchAssignments = (employee as any).branchAssignments as
+    | Array<{
+        isPrimary: boolean;
+        branch: { id: string; branchCode: string; name: string; city: string; state: string };
+      }>
+    | undefined;
+  const primaryBranch =
+    branchAssignments && branchAssignments.length > 0
+      ? (branchAssignments.find((b) => b.isPrimary) ?? branchAssignments[0]).branch
+      : null;
+  const branchLabel = primaryBranch ? `${primaryBranch.name} (${primaryBranch.branchCode})` : '';
 
   await recordAuditLog(prisma, {
     actorId: actor.userId,
@@ -356,7 +403,7 @@ export async function renderEmployeeIdCardDownload(
       <div class="avatar-wrap">${photoHtml}</div>
       <h1 class="name">${escapeXml(employee.user.name)}</h1>
       <div class="desig">${escapeXml(employee.designation)}</div>
-      <div class="dept">${escapeXml(employee.department.name)}</div>
+      <div class="dept">${escapeXml(employee.department.name)}${branchLabel ? ` • ${escapeXml(branchLabel)}` : ''}</div>
       <div class="meta">
         <div><label>Employee ID</label><span>${escapeXml(employee.employeeCode)}</span></div>
         <div><label>Blood Group</label><span>${escapeXml(employee.bloodGroup)}</span></div>
@@ -396,7 +443,7 @@ export async function renderEmployeeIdCardDownload(
     `<text x="210" y="232" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#0f172a">${escapeXml(employee.user.name)}</text>`,
     `<text x="210" y="256" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600" text-anchor="middle" fill="#0f766e">${escapeXml(employee.designation)}</text>`,
     `<rect x="90" y="270" width="240" height="28" rx="14" fill="#f0fdfa" stroke="#99f6e4" />`,
-    `<text x="210" y="289" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600" text-anchor="middle" fill="#115e59">${escapeXml(employee.department.name)}</text>`,
+    `<text x="210" y="289" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600" text-anchor="middle" fill="#115e59">${escapeXml(employee.department.name)}${branchLabel ? ` | ${escapeXml(branchLabel)}` : ''}</text>`,
     `<rect x="28" y="316" width="364" height="110" rx="12" fill="#f8fafc" stroke="#e2e8f0" />`,
     `<text x="48" y="340" font-family="Segoe UI, Arial, sans-serif" font-size="10" font-weight="600" fill="#64748b">EMPLOYEE ID</text>`,
     `<text x="48" y="360" font-family="monospace" font-size="15" font-weight="700" fill="#0f172a">${escapeXml(employee.employeeCode)}</text>`,
@@ -500,6 +547,19 @@ export async function resolveScannedEmployeeProfile(
       employeeDepartments: {
         include: { department: true },
       },
+      ...(hasPrismaModel(prisma, 'employeeBranchAssignment')
+        ? {
+            branchAssignments: {
+              where: { status: 'ACTIVE' as const },
+              include: {
+                branch: {
+                  select: { id: true, branchCode: true, name: true, city: true, state: true },
+                },
+              },
+              orderBy: { isPrimary: 'desc' as const },
+            },
+          }
+        : {}),
     },
   });
 
@@ -541,5 +601,5 @@ export async function resolveScannedEmployeeProfile(
     context,
   });
 
-  return toEmployeeSummary(employee);
+  return toEmployeeSummary(employee as unknown as Parameters<typeof toEmployeeSummary>[0]);
 }

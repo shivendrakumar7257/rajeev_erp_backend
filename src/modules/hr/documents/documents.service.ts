@@ -3,8 +3,9 @@ import { AuthContext } from '../../../middleware/auth.middleware';
 import { recordAuditLog, RequestContext } from '../../../services/audit.service';
 import {
   assertActorHasModulePermissionInAnyDepartment,
-  assertDepartmentModulePermission,
   hasFullCompanyAuthority,
+  hasPrismaModel,
+  resolveActorBranchOrDepartmentScope,
 } from '../../../services/permission.service';
 import { storageService } from '../../../services/storage.service';
 import {
@@ -485,6 +486,7 @@ export async function listEmployeeDocuments(
   }
 
   let authorizedDeptIds: string[] | null = null;
+  let authorizedBranchIds: string[] | null = null;
   const requestingOwnOnly = Boolean(query.employeeId && selfEmployeeId && query.employeeId === selfEmployeeId);
 
   if (query.departmentId) {
@@ -495,34 +497,48 @@ export async function listEmployeeDocuments(
     if (!dept) {
       throw new NotFoundError('Department not found', 'DEPARTMENT_NOT_FOUND');
     }
-    if (!hasFullCompanyAuthority(actor)) {
-      await assertDepartmentModulePermission(prisma, actor, {
-        departmentId: query.departmentId,
-        moduleCode: HR_MODULE_CODES.DOCUMENTS,
-        action: 'READ',
-      });
-    }
-    authorizedDeptIds = [query.departmentId];
-  } else if (!hasFullCompanyAuthority(actor) && !requestingOwnOnly) {
-    authorizedDeptIds = await assertActorHasModulePermissionInAnyDepartment(
-      prisma,
-      actor,
-      HR_MODULE_CODES.DOCUMENTS,
-      'READ',
-    );
+  }
+
+  if (!hasFullCompanyAuthority(actor) && !requestingOwnOnly) {
+    const scope = await resolveActorBranchOrDepartmentScope(prisma, actor, {
+      moduleCode: HR_MODULE_CODES.DOCUMENTS,
+      action: 'READ',
+      requestedBranchId: query.branchId,
+      requestedDepartmentId: query.departmentId,
+    });
+    authorizedDeptIds = scope.departmentIds;
+    authorizedBranchIds = scope.branchIds;
+  } else {
+    authorizedDeptIds = query.departmentId ? [query.departmentId] : null;
+    authorizedBranchIds = query.branchId ? [query.branchId] : null;
   }
 
   if (query.employeeId) {
     const targetEmp = await prisma.employee.findFirst({
       where: { id: query.employeeId, companyId: actor.companyId },
-      include: { employeeDepartments: { select: { departmentId: true } } },
+      include: {
+        employeeDepartments: { select: { departmentId: true } },
+        ...(hasPrismaModel(prisma, 'employeeBranchAssignment')
+          ? { branchAssignments: { where: { status: 'ACTIVE' as const }, select: { branchId: true } } }
+          : {}),
+      },
     });
     if (!targetEmp) {
       throw new NotFoundError('Employee not found', 'EMPLOYEE_NOT_FOUND');
     }
     if (!hasFullCompanyAuthority(actor) && targetEmp.userId !== actor.userId) {
       const empDepts = getEmployeeDepartmentIds(targetEmp);
-      if (authorizedDeptIds && !empDepts.some((id) => authorizedDeptIds!.includes(id))) {
+      const empBranches: string[] = ((targetEmp as any).branchAssignments ?? []).map(
+        (b: any) => b.branchId,
+      );
+      if (authorizedBranchIds !== null) {
+        if (!empBranches.some((b) => authorizedBranchIds!.includes(b))) {
+          throw new ForbiddenError(
+            'Missing READ permission for HR_DOCUMENTS in this employee branch',
+            'INSUFFICIENT_PERMISSION',
+          );
+        }
+      } else if (authorizedDeptIds && !empDepts.some((id) => authorizedDeptIds!.includes(id))) {
         throw new ForbiddenError(
           'Missing READ permission for HR_DOCUMENTS in this employee department',
           'INSUFFICIENT_PERMISSION',
@@ -543,6 +559,17 @@ export async function listEmployeeDocuments(
         }
       : {};
 
+  const branchScopeFilter: Prisma.EmployeeDocumentWhereInput =
+    authorizedBranchIds !== null && !requestingOwnOnly
+      ? {
+          employee: {
+            branchAssignments: {
+              some: { branchId: { in: authorizedBranchIds }, status: 'ACTIVE' },
+            },
+          },
+        }
+      : {};
+
   const where: Prisma.EmployeeDocumentWhereInput = {
     companyId: actor.companyId,
     ...(query.employeeId ? { employeeId: query.employeeId } : {}),
@@ -551,6 +578,7 @@ export async function listEmployeeDocuments(
       ? { category: { code: { equals: query.categoryCode, mode: 'insensitive' } } }
       : {}),
     ...deptScopeFilter,
+    ...branchScopeFilter,
     ...(query.search
       ? {
           OR: [
@@ -607,7 +635,17 @@ async function loadAuthorizedDocument(
 ): Promise<DocumentWithRelations> {
   const doc = await prisma.employeeDocument.findFirst({
     where: { id: documentId, companyId: actor.companyId },
-    include: documentInclude,
+    include: {
+      ...documentInclude,
+      employee: {
+        include: {
+          ...documentInclude.employee.include,
+          ...(hasPrismaModel(prisma, 'employeeBranchAssignment')
+            ? { branchAssignments: { where: { status: 'ACTIVE' as const }, select: { branchId: true } } }
+            : {}),
+        },
+      },
+    },
   });
 
   if (!doc) {
@@ -627,13 +665,15 @@ async function loadAuthorizedDocument(
     return doc;
   }
 
-  await assertActorHasModulePermissionInAnyDepartment(
-    prisma,
-    actor,
-    HR_MODULE_CODES.DOCUMENTS,
-    action,
-    getEmployeeDepartmentIds(doc.employee),
+  const empBranches: string[] = ((doc.employee as any).branchAssignments ?? []).map(
+    (b: any) => b.branchId,
   );
+  await resolveActorBranchOrDepartmentScope(prisma, actor, {
+    moduleCode: HR_MODULE_CODES.DOCUMENTS,
+    action,
+    candidateBranchIds: empBranches.length > 0 ? empBranches : undefined,
+    candidateDepartmentIds: getEmployeeDepartmentIds(doc.employee),
+  });
 
   return doc;
 }

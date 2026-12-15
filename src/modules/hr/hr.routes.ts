@@ -11,6 +11,7 @@ import { ensureHrBootstrap } from './hr.bootstrap';
 import { HR_MODULE_CODES } from './hr.constants';
 import { createLeaveRouter } from './leave/leave.routes';
 import { createPayrollRouter } from './payroll/payroll.routes';
+import { createRecruitmentRouter } from '../recruitment/recruitment.routes';
 
 export function createHrRouter(
   prisma: PrismaClient,
@@ -38,6 +39,7 @@ export function createHrRouter(
   router.use('/leaves', createLeaveRouter(prisma));
   router.use('/documents', createDocumentsRouter(prisma));
   router.use('/payroll', createPayrollRouter(prisma));
+  router.use('/recruitment', createRecruitmentRouter(prisma, emailSender, smsSender));
 
   return router;
 }

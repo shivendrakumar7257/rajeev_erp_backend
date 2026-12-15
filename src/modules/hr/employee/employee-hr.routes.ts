@@ -301,6 +301,22 @@ export function createHrEmployeeRouter(
     }
   });
 
+  router.post('/:id/id-card/regenerate', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      await ensureHrBootstrap(prisma, req.auth!.companyId);
+      const employeeId = parseWithSchema(uuidSchema, req.params.id);
+      const idCard = await getEmployeeIdCard(
+        prisma,
+        req.auth!,
+        employeeId,
+        getRequestContext(req),
+      );
+      res.json({ regenerated: true, idCard });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.get('/:id/id-card/download', async (req: Request, res: Response, next: NextFunction) => {
     try {
       await ensureHrBootstrap(prisma, req.auth!.companyId);

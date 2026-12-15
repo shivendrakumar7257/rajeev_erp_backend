@@ -3,7 +3,16 @@ import { AuthContext } from '../middleware/auth.middleware';
 import { ConflictError, ForbiddenError, NotFoundError } from '../utils/errors';
 import { CreateModuleInput, UpdateModuleInput } from '../utils/validation';
 import { recordAuditLog, RequestContext } from './audit.service';
-import { hasFullCompanyAuthority } from './permission.service';
+import { ensureSystemModulesBootstrap } from './module-registry.service';
+import { hasFullCompanyAuthority, hasPrismaModel } from './permission.service';
+
+export interface ModuleFeatureSummary {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  isActive: boolean;
+}
 
 export interface ModuleSummary {
   id: string;
@@ -12,6 +21,7 @@ export interface ModuleSummary {
   name: string;
   description: string | null;
   isActive: boolean;
+  features?: ModuleFeatureSummary[];
   createdById: string | null;
   updatedById: string | null;
   createdAt: Date;
@@ -25,7 +35,9 @@ export interface ListModulesParams {
   isActive?: boolean;
 }
 
-export function toModuleSummary(mod: Module): ModuleSummary {
+export function toModuleSummary(
+  mod: Module & { features?: ModuleFeatureSummary[] },
+): ModuleSummary {
   return {
     id: mod.id,
     companyId: mod.companyId,
@@ -33,6 +45,7 @@ export function toModuleSummary(mod: Module): ModuleSummary {
     name: mod.name,
     description: mod.description,
     isActive: mod.isActive,
+    ...(mod.features !== undefined ? { features: mod.features } : {}),
     createdById: mod.createdById,
     updatedById: mod.updatedById,
     createdAt: mod.createdAt,
@@ -157,11 +170,33 @@ export async function listModules(
       : {}),
   };
 
+  const hasFeatures = hasPrismaModel(prisma, 'moduleFeature');
+  if (hasFeatures) {
+    await ensureSystemModulesBootstrap(prisma, actor.companyId);
+  }
+
   const skip = (params.page - 1) * params.limit;
   const [total, modules] = await Promise.all([
     prisma.module.count({ where }),
     prisma.module.findMany({
       where,
+      ...(hasFeatures
+        ? {
+            include: {
+              features: {
+                where: { isActive: true },
+                orderBy: { code: 'asc' },
+                select: {
+                  id: true,
+                  code: true,
+                  name: true,
+                  description: true,
+                  isActive: true,
+                },
+              },
+            },
+          }
+        : {}),
       orderBy: { name: 'asc' },
       skip,
       take: params.limit,
@@ -184,11 +219,28 @@ export async function getModuleById(
   actor: AuthContext,
   moduleId: string,
 ): Promise<ModuleSummary> {
+  const hasFeatures = hasPrismaModel(prisma, 'moduleFeature');
   const mod = await prisma.module.findFirst({
     where: {
       id: moduleId,
       companyId: actor.companyId,
     },
+    ...(hasFeatures
+      ? {
+          include: {
+            features: {
+              orderBy: { code: 'asc' },
+              select: {
+                id: true,
+                code: true,
+                name: true,
+                description: true,
+                isActive: true,
+              },
+            },
+          },
+        }
+      : {}),
   });
 
   if (!mod) {

@@ -52,6 +52,207 @@ enum PayrollStatus {
   PAID
 }
 
+enum BranchScheduleType {
+  REGULAR
+  SPECIAL
+  TEMPORARY_CLOSURE
+}
+
+enum BranchAssignmentStatus {
+  ACTIVE
+  TRANSFERRED
+  ENDED
+}
+
+enum WorkflowExecutionMode {
+  SEQUENTIAL
+  PARALLEL
+}
+
+enum WorkflowApproverType {
+  SPECIFIC_EMPLOYEE
+  ROLE
+  REPORTING_MANAGER
+  DEPARTMENT_HEAD
+  BRANCH_MANAGER
+  AUTHORIZED_ADMIN
+}
+
+enum WorkflowBranchScope {
+  REQUEST_BRANCH
+  SPECIFIC_BRANCH
+  COMPANY_WIDE
+}
+
+enum ApprovalRequestStatus {
+  DRAFT
+  PENDING
+  IN_PROGRESS
+  APPROVED
+  REJECTED
+  RETURNED_FOR_CORRECTION
+  CANCELLED
+}
+
+enum ApprovalStepStatus {
+  WAITING
+  PENDING
+  APPROVED
+  REJECTED
+  RETURNED
+  SKIPPED
+  CANCELLED
+}
+
+enum ApprovalActionType {
+  SUBMIT
+  APPROVE
+  REJECT
+  RETURN
+  RESUBMIT
+  CANCEL
+  ESCALATE
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum TaskStatus {
+  PENDING
+  IN_PROGRESS
+  UNDER_REVIEW
+  COMPLETED
+  REOPENED
+  CANCELLED
+}
+
+enum ReminderTargetType {
+  TASK_DEADLINE
+  TASK_OVERDUE
+  APPROVAL_PENDING
+  APPROVAL_DELAYED
+  RETURNED_REQUEST
+}
+
+enum EscalationTargetType {
+  TASK_OVERDUE
+  APPROVAL_DELAYED
+}
+
+enum EscalationRecipientType {
+  REPORTING_MANAGER
+  DEPARTMENT_HEAD
+  BRANCH_MANAGER
+  AUTHORIZED_ADMIN
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+  SMS
+  EMAIL_AND_SMS
+}
+
+enum ScheduledJobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum NotificationDeliveryStatus {
+  PENDING
+  SENT
+  FAILED
+  SKIPPED
+}
+
+enum VacancyStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  OPEN
+  ON_HOLD
+  FILLED
+  CLOSED
+  REJECTED
+  CANCELLED
+}
+
+enum EmploymentType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  CONSULTANT
+  INTERN
+}
+
+enum ApplicationStage {
+  APPLIED
+  SCREENING
+  SHORTLISTED
+  INTERVIEW_SCHEDULED
+  INTERVIEW_IN_PROGRESS
+  INTERVIEW_COMPLETED
+  SELECTED
+  OFFER_PENDING_APPROVAL
+  OFFER_RELEASED
+  OFFER_ACCEPTED
+  OFFER_DECLINED
+  JOINING_PENDING
+  JOINED
+  REJECTED
+  WITHDRAWN
+  ON_HOLD
+}
+
+enum InterviewType {
+  TELEPHONIC
+  ONLINE
+  IN_PERSON
+}
+
+enum InterviewStatus {
+  SCHEDULED
+  RESCHEDULED
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum InterviewRecommendation {
+  RECOMMENDED
+  NOT_RECOMMENDED
+  FURTHER_ROUND_REQUIRED
+  ON_HOLD
+}
+
+enum OfferStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  RELEASED
+  ACCEPTED
+  DECLINED
+  EXPIRED
+  WITHDRAWN
+}
+
+enum CandidateDocumentType {
+  RESUME
+  EDUCATIONAL_CERTIFICATE
+  EXPERIENCE_CERTIFICATE
+  INTERVIEW_DOCUMENT
+  SUPPORTING_DOCUMENT
+  OFFER_LETTER
+  OFFER_ACCEPTANCE_DOCUMENT
+}
+
 model Company {
   id                        String                     @id @default(uuid()) @db.Uuid
   name                      String
@@ -82,6 +283,56 @@ model Company {
   salaryStructures          SalaryStructure[]
   payrollRuns               PayrollRun[]
   payrollRecords            PayrollRecord[]
+  moduleFeatures            ModuleFeature[]
+  branches                  Branch[]
+  branchSequence            BranchSequence?
+  branchOperatingHours      BranchOperatingHour[]
+  branchHolidays            BranchHoliday[]
+  branchManagerAssignments  BranchManagerAssignment[]
+  employeeBranchAssignments EmployeeBranchAssignment[]
+  branchDepartments         BranchDepartment[]
+  branchRoleAssignments     BranchRoleAssignment[]
+  branchPermissionGrants    BranchPermissionGrant[]
+  branchDocuments           BranchDocument[]
+  designations              Designation[]
+  consultationFees          ConsultationFee[]
+  consultationFeeHistory    ConsultationFeeHistory[]
+  workflows                 Workflow[]
+  workflowVersions          WorkflowVersion[]
+  workflowSteps             WorkflowStep[]
+  approvalSequence          ApprovalSequence?
+  approvalRequests          ApprovalRequest[]
+  approvalStepInstances     ApprovalStepInstance[]
+  approvalActions           ApprovalAction[]
+  taskSequence              TaskSequence?
+  tasks                     Task[]
+  taskAssignments           TaskAssignment[]
+  taskComments              TaskComment[]
+  taskAttachments           TaskAttachment[]
+  taskHistory               TaskHistory[]
+  reminderRules             ReminderRule[]
+  escalationRules           EscalationRule[]
+  scheduledJobs             ScheduledJob[]
+  notificationLogs          NotificationLog[]
+  vacancySequence           VacancySequence?
+  candidateSequence         CandidateSequence?
+  applicationSequence       ApplicationSequence?
+  offerSequence             OfferSequence?
+  jobVacancies              JobVacancy[]
+  vacancyHistory            VacancyHistory[]
+  candidateSources          CandidateSource[]
+  candidates                Candidate[]
+  candidateDocuments        CandidateDocument[]
+  jobApplications           JobApplication[]
+  applicationStageHistory   ApplicationStageHistory[]
+  interviews                Interview[]
+  interviewAssignments      InterviewAssignment[]
+  interviewFeedbacks        InterviewFeedback[]
+  interviewFeedbackHistory  InterviewFeedbackHistory[]
+  offerTemplates            OfferTemplate[]
+  recruitmentOffers         RecruitmentOffer[]
+  offerVersions             OfferVersion[]
+  candidateEmployeeLinks    CandidateEmployeeLink[]
 
   @@map("companies")
 }
@@ -149,6 +400,68 @@ model User {
   processedPayrollRecords     PayrollRecord[]            @relation("PayrollRecordProcessor")
   approvedPayrollRecords      PayrollRecord[]            @relation("PayrollRecordApprover")
   paidPayrollRecords          PayrollRecord[]            @relation("PayrollRecordPayer")
+  createdBranches             Branch[]                   @relation("BranchCreator")
+  updatedBranches             Branch[]                   @relation("BranchUpdater")
+  createdBranchHours          BranchOperatingHour[]      @relation("BranchHourCreator")
+  updatedBranchHours          BranchOperatingHour[]      @relation("BranchHourUpdater")
+  createdBranchHolidays       BranchHoliday[]            @relation("BranchHolidayCreator")
+  updatedBranchHolidays       BranchHoliday[]            @relation("BranchHolidayUpdater")
+  assignedBranchManagers      BranchManagerAssignment[]  @relation("BranchManagerAssigner")
+  endedBranchManagers         BranchManagerAssignment[]  @relation("BranchManagerEnder")
+  assignedEmployeeBranches    EmployeeBranchAssignment[] @relation("EmpBranchAssigner")
+  endedEmployeeBranches       EmployeeBranchAssignment[] @relation("EmpBranchEnder")
+  assignedBranchDepartments   BranchDepartment[]         @relation("BranchDeptAssigner")
+  branchRoles                 BranchRoleAssignment[]     @relation("UserBranchRoleTarget")
+  assignedBranchRoles         BranchRoleAssignment[]     @relation("UserBranchRoleAssigner")
+  branchPermissions           BranchPermissionGrant[]    @relation("UserBranchPermTarget")
+  assignedBranchPermissions   BranchPermissionGrant[]    @relation("UserBranchPermAssigner")
+  uploadedBranchDocuments     BranchDocument[]           @relation("BranchDocUploader")
+  updatedBranchDocuments      BranchDocument[]           @relation("BranchDocUpdater")
+  createdDesignations         Designation[]              @relation("DesignationCreator")
+  updatedDesignations         Designation[]              @relation("DesignationUpdater")
+  createdConsultationFees     ConsultationFee[]          @relation("ConsultationFeeCreator")
+  updatedConsultationFees     ConsultationFee[]          @relation("ConsultationFeeUpdater")
+  changedConsultationFees     ConsultationFeeHistory[]   @relation("ConsultationFeeChanger")
+  createdWorkflows            Workflow[]                 @relation("WorkflowCreator")
+  updatedWorkflows            Workflow[]                 @relation("WorkflowUpdater")
+  createdWorkflowVersions     WorkflowVersion[]          @relation("WorkflowVersionCreator")
+  requestedApprovals          ApprovalRequest[]          @relation("ApprovalRequester")
+  actedApprovalSteps          ApprovalStepInstance[]     @relation("ApprovalStepActor")
+  approvalActions             ApprovalAction[]           @relation("ApprovalActionActor")
+  createdTasks                Task[]                     @relation("TaskCreator")
+  taskAssignmentsGranted      TaskAssignment[]           @relation("TaskAssigner")
+  taskAssignmentsEnded        TaskAssignment[]           @relation("TaskUnassigner")
+  taskComments                TaskComment[]              @relation("TaskCommentAuthor")
+  uploadedTaskAttachments     TaskAttachment[]           @relation("TaskAttachmentUploader")
+  taskHistoryActions          TaskHistory[]              @relation("TaskHistoryActor")
+  createdReminderRules        ReminderRule[]             @relation("ReminderRuleCreator")
+  updatedReminderRules        ReminderRule[]             @relation("ReminderRuleUpdater")
+  createdEscalationRules      EscalationRule[]           @relation("EscalationRuleCreator")
+  updatedEscalationRules      EscalationRule[]           @relation("EscalationRuleUpdater")
+  notificationsReceived       NotificationLog[]          @relation("NotificationRecipientUser")
+  createdJobVacancies         JobVacancy[]               @relation("VacancyCreator")
+  updatedJobVacancies         JobVacancy[]               @relation("VacancyUpdater")
+  approvedJobVacancies        JobVacancy[]               @relation("VacancyApprover")
+  vacancyHistoryActions       VacancyHistory[]           @relation("VacancyHistoryActor")
+  createdCandidates           Candidate[]                @relation("CandidateCreator")
+  updatedCandidates           Candidate[]                @relation("CandidateUpdater")
+  uploadedCandidateDocs       CandidateDocument[]        @relation("CandidateDocUploader")
+  createdJobApplications      JobApplication[]           @relation("ApplicationCreator")
+  updatedJobApplications      JobApplication[]           @relation("ApplicationUpdater")
+  screenedApplications        JobApplication[]           @relation("ApplicationScreener")
+  selectedApplications        JobApplication[]           @relation("ApplicationSelector")
+  approvedSelections          JobApplication[]           @relation("ApplicationSelectionApprover")
+  applicationStageChanges     ApplicationStageHistory[]  @relation("ApplicationStageChanger")
+  createdInterviews           Interview[]                @relation("InterviewCreator")
+  updatedInterviews           Interview[]                @relation("InterviewUpdater")
+  amendedFeedbacks            InterviewFeedbackHistory[] @relation("FeedbackAmender")
+  createdOfferTemplates       OfferTemplate[]            @relation("OfferTemplateCreator")
+  updatedOfferTemplates       OfferTemplate[]            @relation("OfferTemplateUpdater")
+  createdOffers               RecruitmentOffer[]         @relation("OfferCreator")
+  updatedOffers               RecruitmentOffer[]         @relation("OfferUpdater")
+  approvedOffers              RecruitmentOffer[]         @relation("OfferApprover")
+  createdOfferVersions        OfferVersion[]             @relation("OfferVersionCreator")
+  convertedCandidates         CandidateEmployeeLink[]    @relation("CandidateConverter")
 
   @@index([companyId, role])
   @@map("users")
@@ -161,6 +474,8 @@ model Department {
   name                      String
   code                      String?
   description               String?
+  headEmployeeId            String?                    @map("head_employee_id") @db.Uuid
+  headEmployee              Employee?                  @relation("DepartmentHead", fields: [headEmployeeId], references: [id], onDelete: SetNull)
   isActive                  Boolean                    @default(true) @map("is_active")
   createdById               String?                    @map("created_by_id") @db.Uuid
   createdBy                 User?                      @relation("DepartmentCreator", fields: [createdById], references: [id], onDelete: SetNull)
@@ -178,6 +493,20 @@ model Department {
   leaveRequests             LeaveRequest[]
   payrollRuns               PayrollRun[]
   payrollRecords            PayrollRecord[]
+  branchDepartments         BranchDepartment[]
+  branchRoleAssignments     BranchRoleAssignment[]
+  branchPermissionGrants    BranchPermissionGrant[]
+  designations              Designation[]
+  workflows                 Workflow[]
+  workflowSteps             WorkflowStep[]
+  approvalRequests          ApprovalRequest[]
+  tasks                     Task[]
+  reminderRules             ReminderRule[]
+  escalationRules           EscalationRule[]
+  jobVacancies              JobVacancy[]
+  jobApplications           JobApplication[]
+  proposedApplications      JobApplication[]           @relation("ApplicationProposedDept")
+  recruitmentOffers         RecruitmentOffer[]
 
   @@index([companyId, isActive])
   @@map("departments")
@@ -192,10 +521,16 @@ model Employee {
   departmentId        String               @map("department_id") @db.Uuid
   department          Department           @relation(fields: [departmentId], references: [id], onDelete: Restrict)
   employeeCode        String               @map("employee_code")
+  designationId       String?              @map("designation_id") @db.Uuid
+  designationMaster   Designation?         @relation(fields: [designationId], references: [id], onDelete: SetNull)
   designation         String
   bloodGroup          String               @map("blood_group")
   photoUrl            String?              @map("photo_url")
   joiningDate         DateTime             @default(now()) @map("joining_date")
+  reportingManagerId  String?              @map("reporting_manager_id") @db.Uuid
+  reportingManager    Employee?            @relation("EmployeeReportingManager", fields: [reportingManagerId], references: [id], onDelete: SetNull)
+  directReports       Employee[]           @relation("EmployeeReportingManager")
+  headedDepartments   Department[]         @relation("DepartmentHead")
   createdById         String?              @map("created_by_id") @db.Uuid
   createdBy           User?                @relation("EmployeeCreator", fields: [createdById], references: [id], onDelete: SetNull)
   updatedById         String?              @map("updated_by_id") @db.Uuid
@@ -203,15 +538,34 @@ model Employee {
   createdAt           DateTime             @default(now()) @map("created_at")
   updatedAt           DateTime             @updatedAt @map("updated_at")
   employeeDepartments EmployeeDepartment[]
+  branchAssignments   EmployeeBranchAssignment[]
+  managedBranches     Branch[]                   @relation("CurrentBranchManager")
+  managerAssignments  BranchManagerAssignment[]
   attendanceRecords   AttendanceRecord[]
   leaveBalances       LeaveBalance[]
   leaveRequests       LeaveRequest[]
   documents           EmployeeDocument[]
   salaryStructure     SalaryStructure?
   payrollRecords      PayrollRecord[]
+  workflowStepsAssigned   WorkflowStep[]          @relation("WorkflowStepAssignedEmployee")
+  requestedApprovals      ApprovalRequest[]       @relation("ApprovalRequesterEmployee")
+  assignedApprovalSteps   ApprovalStepInstance[]  @relation("ApprovalStepAssignedEmployee")
+  actedApprovalActions    ApprovalAction[]        @relation("ApprovalActionActorEmployee")
+  assignedTasksByMe       Task[]                  @relation("TaskAssignerEmployee")
+  taskAssignments         TaskAssignment[]
+  taskComments            TaskComment[]
+  escalationRecipients    EscalationRule[]        @relation("EscalationRecipientEmployee")
+  notificationsReceived   NotificationLog[]       @relation("NotificationRecipientEmployee")
+  managedVacancies        JobVacancy[]            @relation("VacancyHiringManager")
+  ownedVacancies          JobVacancy[]            @relation("VacancyOwner")
+  recruiterApplications   JobApplication[]        @relation("ApplicationRecruiter")
+  interviewAssignments    InterviewAssignment[]
+  interviewFeedbacks      InterviewFeedback[]
+  candidateEmployeeLink   CandidateEmployeeLink?
 
   @@unique([companyId, employeeCode])
   @@index([companyId, departmentId])
+  @@index([companyId, designationId])
   @@map("employees")
 }
 
@@ -231,6 +585,8 @@ model Module {
   updatedAt                 DateTime                   @updatedAt @map("updated_at")
   rolePermissions           RolePermission[]
   userDepartmentPermissions UserDepartmentPermission[]
+  features                  ModuleFeature[]
+  branchPermissionGrants    BranchPermissionGrant[]
 
   @@unique([companyId, code])
   @@index([companyId, isActive])
@@ -253,8 +609,11 @@ model Role {
   updatedBy           User?                @relation("RoleUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
   createdAt           DateTime             @default(now()) @map("created_at")
   updatedAt           DateTime             @updatedAt @map("updated_at")
-  permissions         RolePermission[]
-  userDepartmentRoles UserDepartmentRole[]
+  permissions           RolePermission[]
+  userDepartmentRoles   UserDepartmentRole[]
+  branchRoleAssignments BranchRoleAssignment[]
+  workflowStepsAssigned WorkflowStep[]         @relation("WorkflowStepAssignedRole")
+  approvalStepInstances ApprovalStepInstance[] @relation("ApprovalStepAssignedRole")
 
   @@index([companyId, isActive])
   @@index([companyId, departmentId])
@@ -262,30 +621,33 @@ model Role {
 }
 
 model RolePermission {
-  id           String      @id @default(uuid()) @db.Uuid
-  companyId    String      @map("company_id") @db.Uuid
-  company      Company     @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  roleId       String      @map("role_id") @db.Uuid
-  role         Role        @relation(fields: [roleId], references: [id], onDelete: Cascade)
-  departmentId String?     @map("department_id") @db.Uuid
-  department   Department? @relation(fields: [departmentId], references: [id], onDelete: Cascade)
-  moduleId     String      @map("module_id") @db.Uuid
-  module       Module      @relation(fields: [moduleId], references: [id], onDelete: Cascade)
-  canRead      Boolean     @default(false) @map("can_read")
-  canWrite     Boolean     @default(false) @map("can_write")
-  canEdit      Boolean     @default(false) @map("can_edit")
-  canDelete    Boolean     @default(false) @map("can_delete")
-  canApprove   Boolean     @default(false) @map("can_approve")
-  canExport    Boolean     @default(false) @map("can_export")
-  createdById  String?     @map("created_by_id") @db.Uuid
-  createdBy    User?       @relation("RolePermissionCreator", fields: [createdById], references: [id], onDelete: SetNull)
-  updatedById  String?     @map("updated_by_id") @db.Uuid
-  updatedBy    User?       @relation("RolePermissionUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
-  createdAt    DateTime    @default(now()) @map("created_at")
-  updatedAt    DateTime    @updatedAt @map("updated_at")
+  id           String         @id @default(uuid()) @db.Uuid
+  companyId    String         @map("company_id") @db.Uuid
+  company      Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  roleId       String         @map("role_id") @db.Uuid
+  role         Role           @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  departmentId String?        @map("department_id") @db.Uuid
+  department   Department?    @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  moduleId     String         @map("module_id") @db.Uuid
+  module       Module         @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  featureId    String?        @map("feature_id") @db.Uuid
+  feature      ModuleFeature? @relation(fields: [featureId], references: [id], onDelete: Cascade)
+  canRead      Boolean        @default(false) @map("can_read")
+  canWrite     Boolean        @default(false) @map("can_write")
+  canEdit      Boolean        @default(false) @map("can_edit")
+  canDelete    Boolean        @default(false) @map("can_delete")
+  canApprove   Boolean        @default(false) @map("can_approve")
+  canExport    Boolean        @default(false) @map("can_export")
+  createdById  String?        @map("created_by_id") @db.Uuid
+  createdBy    User?          @relation("RolePermissionCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById  String?        @map("updated_by_id") @db.Uuid
+  updatedBy    User?          @relation("RolePermissionUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime       @default(now()) @map("created_at")
+  updatedAt    DateTime       @updatedAt @map("updated_at")
 
   @@index([companyId, roleId])
   @@index([roleId, departmentId, moduleId])
+  @@index([featureId])
   @@map("role_permissions")
 }
 
@@ -418,6 +780,8 @@ model AttendanceRecord {
   employee         Employee         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   departmentId     String           @map("department_id") @db.Uuid
   department       Department       @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  branchId         String?          @map("branch_id") @db.Uuid
+  branch           Branch?          @relation(fields: [branchId], references: [id], onDelete: SetNull)
   attendanceDate   DateTime         @map("attendance_date") @db.Date
   checkInAt        DateTime?        @map("check_in_at")
   checkOutAt       DateTime?        @map("check_out_at")
@@ -437,6 +801,7 @@ model AttendanceRecord {
   @@unique([employeeId, attendanceDate])
   @@index([companyId, attendanceDate])
   @@index([companyId, departmentId, attendanceDate])
+  @@index([companyId, branchId, attendanceDate])
   @@index([employeeId, checkOutAt])
   @@map("attendance_records")
 }
@@ -494,6 +859,8 @@ model LeaveRequest {
   employee      Employee           @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   departmentId  String             @map("department_id") @db.Uuid
   department    Department         @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  branchId      String?            @map("branch_id") @db.Uuid
+  branch        Branch?            @relation(fields: [branchId], references: [id], onDelete: SetNull)
   leaveTypeId   String             @map("leave_type_id") @db.Uuid
   leaveType     LeaveType          @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
   startDate     DateTime           @map("start_date") @db.Date
@@ -513,6 +880,7 @@ model LeaveRequest {
   @@index([companyId, status])
   @@index([companyId, employeeId, startDate, endDate])
   @@index([companyId, departmentId, status])
+  @@index([companyId, branchId, status])
   @@map("leave_requests")
 }
 
@@ -628,6 +996,8 @@ model PayrollRun {
   company          Company         @relation(fields: [companyId], references: [id], onDelete: Restrict)
   departmentId     String?         @map("department_id") @db.Uuid
   department       Department?     @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  branchId         String?         @map("branch_id") @db.Uuid
+  branch           Branch?         @relation(fields: [branchId], references: [id], onDelete: SetNull)
   year             Int
   month            Int
   status           PayrollStatus   @default(PROCESSED)
@@ -650,6 +1020,7 @@ model PayrollRun {
   records          PayrollRecord[]
 
   @@index([companyId, year, month])
+  @@index([companyId, branchId, year, month])
   @@index([companyId, status])
   @@map("payroll_runs")
 }
@@ -664,6 +1035,8 @@ model PayrollRecord {
   employee              Employee         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   departmentId          String           @map("department_id") @db.Uuid
   department            Department       @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  branchId              String?          @map("branch_id") @db.Uuid
+  branch                Branch?          @relation(fields: [branchId], references: [id], onDelete: SetNull)
   salaryStructureId     String?          @map("salary_structure_id") @db.Uuid
   salaryStructure       SalaryStructure? @relation(fields: [salaryStructureId], references: [id], onDelete: SetNull)
   year                  Int
@@ -709,6 +1082,1323 @@ model PayrollRecord {
   @@unique([employeeId, year, month])
   @@index([companyId, year, month])
   @@index([companyId, departmentId, year, month])
+  @@index([companyId, branchId, year, month])
   @@index([companyId, status])
   @@map("payroll_records")
+}
+
+// ============================================================================
+// PHASE 4: BRANCH & CLINIC MANAGEMENT
+// ============================================================================
+
+model ModuleFeature {
+  id                     String                  @id @default(uuid()) @db.Uuid
+  companyId              String                  @map("company_id") @db.Uuid
+  company                Company                 @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  moduleId               String                  @map("module_id") @db.Uuid
+  module                 Module                  @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  code                   String
+  name                   String
+  description            String?
+  isActive               Boolean                 @default(true) @map("is_active")
+  createdAt              DateTime                @default(now()) @map("created_at")
+  updatedAt              DateTime                @updatedAt @map("updated_at")
+  rolePermissions        RolePermission[]
+  branchPermissionGrants BranchPermissionGrant[]
+
+  @@unique([moduleId, code])
+  @@index([companyId, moduleId, isActive])
+  @@map("module_features")
+}
+
+model BranchSequence {
+  companyId String   @id @map("company_id") @db.Uuid
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  lastValue Int      @default(0) @map("last_value")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("branch_sequences")
+}
+
+model Branch {
+  id                         String                     @id @default(uuid()) @db.Uuid
+  companyId                  String                     @map("company_id") @db.Uuid
+  company                    Company                    @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  branchCode                 String                     @map("branch_code")
+  name                       String
+  branchType                 String                     @map("branch_type")
+  logoKey                    String?                    @map("logo_key")
+  logoDriver                 StorageDriver?             @map("logo_driver")
+  addressLine1               String                     @map("address_line_1")
+  addressLine2               String?                    @map("address_line_2")
+  city                       String
+  state                      String
+  pinCode                    String                     @map("pin_code")
+  country                    String                     @default("India")
+  contactNumber              String                     @map("contact_number")
+  alternateContactNumber     String?                    @map("alternate_contact_number")
+  email                      String
+  centralHelplineNumber      String?                    @map("central_helpline_number")
+  gstNumber                  String?                    @map("gst_number")
+  clinicRegistrationNumber   String?                    @map("clinic_registration_number")
+  clinicLicenceNumber        String?                    @map("clinic_licence_number")
+  openingDate                DateTime?                  @map("opening_date") @db.Date
+  branchManagerEmployeeId    String?                    @map("branch_manager_employee_id") @db.Uuid
+  branchManager              Employee?                  @relation("CurrentBranchManager", fields: [branchManagerEmployeeId], references: [id], onDelete: SetNull)
+  latitude                   Decimal?                   @db.Decimal(10, 7)
+  longitude                  Decimal?                   @db.Decimal(10, 7)
+  timezone                   String                     @default("Asia/Kolkata")
+  isActive                   Boolean                    @default(true) @map("is_active")
+  createdById                String?                    @map("created_by_id") @db.Uuid
+  createdBy                  User?                      @relation("BranchCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById                String?                    @map("updated_by_id") @db.Uuid
+  updatedBy                  User?                      @relation("BranchUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt                  DateTime                   @default(now()) @map("created_at")
+  updatedAt                  DateTime                   @updatedAt @map("updated_at")
+  operatingHours             BranchOperatingHour[]
+  holidays                   BranchHoliday[]
+  managerAssignments         BranchManagerAssignment[]
+  employeeAssignments        EmployeeBranchAssignment[]
+  branchDepartments          BranchDepartment[]
+  branchRoleAssignments      BranchRoleAssignment[]
+  branchPermissionGrants     BranchPermissionGrant[]
+  documents                  BranchDocument[]
+  consultationFees           ConsultationFee[]
+  attendanceRecords          AttendanceRecord[]
+  leaveRequests              LeaveRequest[]
+  payrollRuns                PayrollRun[]
+  payrollRecords             PayrollRecord[]
+  workflows                  Workflow[]
+  specificWorkflowSteps      WorkflowStep[]             @relation("WorkflowStepSpecificBranch")
+  approvalRequests           ApprovalRequest[]
+  tasks                      Task[]
+  reminderRules              ReminderRule[]
+  escalationRules            EscalationRule[]
+  jobVacancies               JobVacancy[]
+  jobApplications            JobApplication[]
+  proposedApplications       JobApplication[]           @relation("ApplicationProposedBranch")
+  recruitmentOffers          RecruitmentOffer[]
+
+  @@unique([companyId, branchCode])
+  @@index([companyId, isActive])
+  @@index([companyId, city, state])
+  @@index([companyId, branchType])
+  @@map("branches")
+}
+
+model BranchOperatingHour {
+  id             String             @id @default(uuid()) @db.Uuid
+  companyId      String             @map("company_id") @db.Uuid
+  company        Company            @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  branchId       String             @map("branch_id") @db.Uuid
+  branch         Branch             @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  scheduleType   BranchScheduleType @default(REGULAR) @map("schedule_type")
+  dayOfWeek      Int?               @map("day_of_week")
+  specificDate   DateTime?          @map("specific_date") @db.Date
+  endDate        DateTime?          @map("end_date") @db.Date
+  periodNumber   Int                @default(1) @map("period_number")
+  isClosed       Boolean            @default(false) @map("is_closed")
+  openTime       String?            @map("open_time")
+  closeTime      String?            @map("close_time")
+  breakStartTime String?            @map("break_start_time")
+  breakEndTime   String?            @map("break_end_time")
+  timezone       String             @default("Asia/Kolkata")
+  notes          String?
+  isActive       Boolean            @default(true) @map("is_active")
+  createdById    String?            @map("created_by_id") @db.Uuid
+  createdBy      User?              @relation("BranchHourCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById    String?            @map("updated_by_id") @db.Uuid
+  updatedBy      User?              @relation("BranchHourUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt      DateTime           @default(now()) @map("created_at")
+  updatedAt      DateTime           @updatedAt @map("updated_at")
+
+  @@index([branchId, scheduleType, isActive])
+  @@index([branchId, dayOfWeek])
+  @@index([branchId, specificDate])
+  @@map("branch_operating_hours")
+}
+
+model BranchHoliday {
+  id          String   @id @default(uuid()) @db.Uuid
+  companyId   String   @map("company_id") @db.Uuid
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  branchId    String?  @map("branch_id") @db.Uuid
+  branch      Branch?  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  name        String
+  holidayDate DateTime @map("holiday_date") @db.Date
+  holidayType String   @default("PUBLIC") @map("holiday_type")
+  isOptional  Boolean  @default(false) @map("is_optional")
+  description String?
+  isActive    Boolean  @default(true) @map("is_active")
+  createdById String?  @map("created_by_id") @db.Uuid
+  createdBy   User?    @relation("BranchHolidayCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById String?  @map("updated_by_id") @db.Uuid
+  updatedBy   User?    @relation("BranchHolidayUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([companyId, holidayDate])
+  @@index([branchId, holidayDate])
+  @@map("branch_holidays")
+}
+
+model BranchManagerAssignment {
+  id           String    @id @default(uuid()) @db.Uuid
+  companyId    String    @map("company_id") @db.Uuid
+  company      Company   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  branchId     String    @map("branch_id") @db.Uuid
+  branch       Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  employeeId   String    @map("employee_id") @db.Uuid
+  employee     Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  assignedAt   DateTime  @default(now()) @map("assigned_at")
+  endedAt      DateTime? @map("ended_at")
+  isActive     Boolean   @default(true) @map("is_active")
+  reason       String?
+  assignedById String?   @map("assigned_by_id") @db.Uuid
+  assignedBy   User?     @relation("BranchManagerAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+  endedById    String?   @map("ended_by_id") @db.Uuid
+  endedBy      User?     @relation("BranchManagerEnder", fields: [endedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  @@index([branchId, isActive])
+  @@index([employeeId, isActive])
+  @@map("branch_manager_assignments")
+}
+
+model EmployeeBranchAssignment {
+  id                  String                 @id @default(uuid()) @db.Uuid
+  companyId           String                 @map("company_id") @db.Uuid
+  company             Company                @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  employeeId          String                 @map("employee_id") @db.Uuid
+  employee            Employee               @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  branchId            String                 @map("branch_id") @db.Uuid
+  branch              Branch                 @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  isPrimary           Boolean                @default(false) @map("is_primary")
+  assignmentStartDate DateTime               @default(now()) @map("assignment_start_date") @db.Date
+  assignmentEndDate   DateTime?              @map("assignment_end_date") @db.Date
+  status              BranchAssignmentStatus @default(ACTIVE)
+  assignedById        String?                @map("assigned_by_id") @db.Uuid
+  assignedBy          User?                  @relation("EmpBranchAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+  endedById           String?                @map("ended_by_id") @db.Uuid
+  endedBy             User?                  @relation("EmpBranchEnder", fields: [endedById], references: [id], onDelete: SetNull)
+  transferReason      String?                @map("transfer_reason")
+  createdAt           DateTime               @default(now()) @map("created_at")
+  updatedAt           DateTime               @updatedAt @map("updated_at")
+
+  @@index([companyId, employeeId, status])
+  @@index([companyId, branchId, status])
+  @@map("employee_branch_assignments")
+}
+
+model BranchDepartment {
+  id           String     @id @default(uuid()) @db.Uuid
+  companyId    String     @map("company_id") @db.Uuid
+  company      Company    @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  branchId     String     @map("branch_id") @db.Uuid
+  branch       Branch     @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  departmentId String     @map("department_id") @db.Uuid
+  department   Department @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  isActive     Boolean    @default(true) @map("is_active")
+  assignedById String?    @map("assigned_by_id") @db.Uuid
+  assignedBy   User?      @relation("BranchDeptAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+
+  @@unique([branchId, departmentId])
+  @@index([companyId, branchId, isActive])
+  @@index([companyId, departmentId, isActive])
+  @@map("branch_departments")
+}
+
+model BranchRoleAssignment {
+  id           String     @id @default(uuid()) @db.Uuid
+  companyId    String     @map("company_id") @db.Uuid
+  company      Company    @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  userId       String     @map("user_id") @db.Uuid
+  user         User       @relation("UserBranchRoleTarget", fields: [userId], references: [id], onDelete: Cascade)
+  branchId     String     @map("branch_id") @db.Uuid
+  branch       Branch     @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  departmentId String     @map("department_id") @db.Uuid
+  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  roleId       String     @map("role_id") @db.Uuid
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  assignedById String?    @map("assigned_by_id") @db.Uuid
+  assignedBy   User?      @relation("UserBranchRoleAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+
+  @@unique([userId, branchId, departmentId, roleId])
+  @@index([companyId, userId, branchId])
+  @@map("branch_role_assignments")
+}
+
+model BranchPermissionGrant {
+  id           String         @id @default(uuid()) @db.Uuid
+  companyId    String         @map("company_id") @db.Uuid
+  company      Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  userId       String         @map("user_id") @db.Uuid
+  user         User           @relation("UserBranchPermTarget", fields: [userId], references: [id], onDelete: Cascade)
+  branchId     String         @map("branch_id") @db.Uuid
+  branch       Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  departmentId String         @map("department_id") @db.Uuid
+  department   Department     @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  moduleId     String         @map("module_id") @db.Uuid
+  module       Module         @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+  featureId    String?        @map("feature_id") @db.Uuid
+  feature      ModuleFeature? @relation(fields: [featureId], references: [id], onDelete: Cascade)
+  canRead      Boolean        @default(false) @map("can_read")
+  canWrite     Boolean        @default(false) @map("can_write")
+  canEdit      Boolean        @default(false) @map("can_edit")
+  canDelete    Boolean        @default(false) @map("can_delete")
+  canApprove   Boolean        @default(false) @map("can_approve")
+  canExport    Boolean        @default(false) @map("can_export")
+  assignedById String?        @map("assigned_by_id") @db.Uuid
+  assignedBy   User?          @relation("UserBranchPermAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime       @default(now()) @map("created_at")
+  updatedAt    DateTime       @updatedAt @map("updated_at")
+
+  @@index([companyId, userId, branchId, departmentId])
+  @@index([userId, branchId, departmentId, moduleId, featureId])
+  @@map("branch_permission_grants")
+}
+
+model BranchDocument {
+  id               String        @id @default(uuid()) @db.Uuid
+  companyId        String        @map("company_id") @db.Uuid
+  company          Company       @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  branchId         String        @map("branch_id") @db.Uuid
+  branch           Branch        @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  documentName     String        @map("document_name")
+  documentCategory String        @map("document_category")
+  documentNumber   String?       @map("document_number")
+  issueDate        DateTime?     @map("issue_date") @db.Date
+  expiryDate       DateTime?     @map("expiry_date") @db.Date
+  storageKey       String        @map("storage_key")
+  storageDriver    StorageDriver @default(LOCAL) @map("storage_driver")
+  originalFileName String        @map("original_file_name")
+  fileType         String        @map("file_type")
+  fileExtension    String        @map("file_extension")
+  fileSize         Int           @map("file_size")
+  notes            String?
+  isActive         Boolean       @default(true) @map("is_active")
+  uploadedById     String?       @map("uploaded_by_id") @db.Uuid
+  uploadedBy       User?         @relation("BranchDocUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  updatedById      String?       @map("updated_by_id") @db.Uuid
+  updatedBy        User?         @relation("BranchDocUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  uploadedAt       DateTime      @default(now()) @map("uploaded_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
+
+  @@index([companyId, branchId, isActive])
+  @@index([companyId, documentCategory])
+  @@index([companyId, expiryDate])
+  @@map("branch_documents")
+}
+
+model Designation {
+  id           String      @id @default(uuid()) @db.Uuid
+  companyId    String      @map("company_id") @db.Uuid
+  company      Company     @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  name         String
+  code         String?
+  description  String?
+  departmentId String?     @map("department_id") @db.Uuid
+  department   Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  isActive     Boolean     @default(true) @map("is_active")
+  createdById  String?     @map("created_by_id") @db.Uuid
+  createdBy    User?       @relation("DesignationCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById  String?     @map("updated_by_id") @db.Uuid
+  updatedBy    User?       @relation("DesignationUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime    @default(now()) @map("created_at")
+  updatedAt    DateTime    @updatedAt @map("updated_at")
+  employees            Employee[]
+  jobVacancies         JobVacancy[]
+  proposedApplications JobApplication[]   @relation("ApplicationProposedDesignation")
+  recruitmentOffers    RecruitmentOffer[]
+
+  @@index([companyId, isActive])
+  @@index([companyId, departmentId])
+  @@map("designations")
+}
+
+model ConsultationFee {
+  id               String                   @id @default(uuid()) @db.Uuid
+  companyId        String                   @map("company_id") @db.Uuid
+  company          Company                  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  branchId         String?                  @map("branch_id") @db.Uuid
+  branch           Branch?                  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  feeName          String                   @map("fee_name")
+  consultationType String                   @map("consultation_type")
+  amount           Decimal                  @db.Decimal(12, 2)
+  currency         String                   @default("INR")
+  effectiveFrom    DateTime                 @map("effective_from") @db.Date
+  effectiveTo      DateTime?                @map("effective_to") @db.Date
+  isActive         Boolean                  @default(true) @map("is_active")
+  notes            String?
+  createdById      String?                  @map("created_by_id") @db.Uuid
+  createdBy        User?                    @relation("ConsultationFeeCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById      String?                  @map("updated_by_id") @db.Uuid
+  updatedBy        User?                    @relation("ConsultationFeeUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt        DateTime                 @default(now()) @map("created_at")
+  updatedAt        DateTime                 @updatedAt @map("updated_at")
+  history          ConsultationFeeHistory[]
+
+  @@index([companyId, branchId, isActive])
+  @@index([companyId, consultationType])
+  @@map("consultation_fees")
+}
+
+model ConsultationFeeHistory {
+  id                    String          @id @default(uuid()) @db.Uuid
+  companyId             String          @map("company_id") @db.Uuid
+  company               Company         @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  consultationFeeId     String          @map("consultation_fee_id") @db.Uuid
+  consultationFee       ConsultationFee @relation(fields: [consultationFeeId], references: [id], onDelete: Cascade)
+  previousAmount        Decimal?        @map("previous_amount") @db.Decimal(12, 2)
+  newAmount             Decimal         @map("new_amount") @db.Decimal(12, 2)
+  previousEffectiveFrom DateTime?       @map("previous_effective_from") @db.Date
+  newEffectiveFrom      DateTime        @map("new_effective_from") @db.Date
+  previousEffectiveTo   DateTime?       @map("previous_effective_to") @db.Date
+  newEffectiveTo        DateTime?       @map("new_effective_to") @db.Date
+  changeReason          String?         @map("change_reason")
+  changedById           String?         @map("changed_by_id") @db.Uuid
+  changedBy             User?           @relation("ConsultationFeeChanger", fields: [changedById], references: [id], onDelete: SetNull)
+  changedAt             DateTime        @default(now()) @map("changed_at")
+
+  @@index([consultationFeeId, changedAt])
+  @@map("consultation_fee_history")
+}
+
+
+// =========================================================
+// PHASE 5: WORKFLOW, TASKS & APPROVAL MANAGEMENT
+// =========================================================
+
+model Workflow {
+  id                String            @id @default(uuid()) @db.Uuid
+  companyId         String            @map("company_id") @db.Uuid
+  company           Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  workflowCode      String            @map("workflow_code")
+  name              String
+  description       String?
+  applicableModule  String            @map("applicable_module")
+  applicableFeature String?           @map("applicable_feature")
+  applicableAction  String?           @map("applicable_action")
+  requestType       String            @map("request_type")
+  branchId          String?           @map("branch_id") @db.Uuid
+  branch            Branch?           @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  departmentId      String?           @map("department_id") @db.Uuid
+  department        Department?       @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  currentVersion    Int               @default(1) @map("current_version")
+  isActive          Boolean           @default(true) @map("is_active")
+  createdById       String?           @map("created_by_id") @db.Uuid
+  createdBy         User?             @relation("WorkflowCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById       String?           @map("updated_by_id") @db.Uuid
+  updatedBy         User?             @relation("WorkflowUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt         DateTime          @default(now()) @map("created_at")
+  updatedAt         DateTime          @updatedAt @map("updated_at")
+  versions          WorkflowVersion[]
+  approvalRequests  ApprovalRequest[]
+
+  @@unique([companyId, workflowCode])
+  @@index([companyId, applicableModule, requestType, isActive])
+  @@index([companyId, branchId, departmentId])
+  @@map("workflows")
+}
+
+model WorkflowVersion {
+  id                  String            @id @default(uuid()) @db.Uuid
+  companyId           String            @map("company_id") @db.Uuid
+  company             Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  workflowId          String            @map("workflow_id") @db.Uuid
+  workflow            Workflow          @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  versionNumber       Int               @map("version_number")
+  isActive            Boolean           @default(true) @map("is_active")
+  snapshotDescription String?           @map("snapshot_description")
+  createdById         String?           @map("created_by_id") @db.Uuid
+  createdBy           User?             @relation("WorkflowVersionCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt           DateTime          @default(now()) @map("created_at")
+  steps               WorkflowStep[]
+  approvalRequests    ApprovalRequest[]
+
+  @@unique([workflowId, versionNumber])
+  @@index([companyId, workflowId])
+  @@map("workflow_versions")
+}
+
+model WorkflowStep {
+  id                    String                   @id @default(uuid()) @db.Uuid
+  companyId             String                   @map("company_id") @db.Uuid
+  company               Company                  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  workflowVersionId     String                   @map("workflow_version_id") @db.Uuid
+  workflowVersion       WorkflowVersion          @relation(fields: [workflowVersionId], references: [id], onDelete: Cascade)
+  stepNumber            Int                      @map("step_number")
+  executionMode         WorkflowExecutionMode    @default(SEQUENTIAL) @map("execution_mode")
+  stepName              String                   @map("step_name")
+  approverType          WorkflowApproverType     @map("approver_type")
+  assignedRoleId        String?                  @map("assigned_role_id") @db.Uuid
+  assignedRole          Role?                    @relation("WorkflowStepAssignedRole", fields: [assignedRoleId], references: [id], onDelete: SetNull)
+  assignedEmployeeId    String?                  @map("assigned_employee_id") @db.Uuid
+  assignedEmployee      Employee?                @relation("WorkflowStepAssignedEmployee", fields: [assignedEmployeeId], references: [id], onDelete: SetNull)
+  assignedDepartmentId  String?                  @map("assigned_department_id") @db.Uuid
+  assignedDepartment    Department?              @relation(fields: [assignedDepartmentId], references: [id], onDelete: SetNull)
+  branchScope           WorkflowBranchScope      @default(REQUEST_BRANCH) @map("branch_scope")
+  specificBranchId      String?                  @map("specific_branch_id") @db.Uuid
+  specificBranch        Branch?                  @relation("WorkflowStepSpecificBranch", fields: [specificBranchId], references: [id], onDelete: SetNull)
+  approvalDeadlineHours Int?                     @map("approval_deadline_hours")
+  escalationDelayHours  Int?                     @map("escalation_delay_hours")
+  escalationTargetType  EscalationRecipientType? @map("escalation_target_type")
+  maxEscalationAttempts Int                      @default(1) @map("max_escalation_attempts")
+  isMandatory           Boolean                  @default(true) @map("is_mandatory")
+  createdAt             DateTime                 @default(now()) @map("created_at")
+  stepInstances         ApprovalStepInstance[]
+
+  @@index([workflowVersionId, stepNumber])
+  @@map("workflow_steps")
+}
+
+model ApprovalSequence {
+  companyId String   @id @map("company_id") @db.Uuid
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  lastValue Int      @default(0) @map("last_value")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("approval_sequences")
+}
+
+model ApprovalRequest {
+  id                    String                 @id @default(uuid()) @db.Uuid
+  companyId             String                 @map("company_id") @db.Uuid
+  company               Company                @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  requestCode           String                 @map("request_code")
+  workflowId            String                 @map("workflow_id") @db.Uuid
+  workflow              Workflow               @relation(fields: [workflowId], references: [id], onDelete: Restrict)
+  workflowVersionId     String                 @map("workflow_version_id") @db.Uuid
+  workflowVersionRef    WorkflowVersion        @relation(fields: [workflowVersionId], references: [id], onDelete: Restrict)
+  workflowVersion       Int                    @map("workflow_version")
+  sourceModule          String                 @map("source_module")
+  sourceFeature         String?                @map("source_feature")
+  requestType           String                 @map("request_type")
+  sourceRecordId        String                 @map("source_record_id") @db.Uuid
+  requestedByUserId     String                 @map("requested_by_user_id") @db.Uuid
+  requestedByUser       User                   @relation("ApprovalRequester", fields: [requestedByUserId], references: [id], onDelete: Restrict)
+  requestedByEmployeeId String?                @map("requested_by_employee_id") @db.Uuid
+  requestedByEmployee   Employee?              @relation("ApprovalRequesterEmployee", fields: [requestedByEmployeeId], references: [id], onDelete: SetNull)
+  branchId              String?                @map("branch_id") @db.Uuid
+  branch                Branch?                @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  departmentId          String?                @map("department_id") @db.Uuid
+  department            Department?            @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  currentStepNumber     Int?                   @map("current_step_number")
+  description           String?
+  requestPayload        Json?                  @map("request_payload")
+  status                ApprovalRequestStatus  @default(PENDING)
+  submittedAt           DateTime?              @map("submitted_at")
+  completedAt           DateTime?              @map("completed_at")
+  cancelledAt           DateTime?              @map("cancelled_at")
+  createdAt             DateTime               @default(now()) @map("created_at")
+  updatedAt             DateTime               @updatedAt @map("updated_at")
+  stepInstances         ApprovalStepInstance[]
+  actions               ApprovalAction[]
+
+  @@unique([companyId, requestCode])
+  @@index([companyId, status])
+  @@index([companyId, sourceModule, sourceRecordId])
+  @@index([companyId, branchId, departmentId])
+  @@map("approval_requests")
+}
+
+model ApprovalStepInstance {
+  id                 String                   @id @default(uuid()) @db.Uuid
+  companyId          String                   @map("company_id") @db.Uuid
+  company            Company                  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  approvalRequestId  String                   @map("approval_request_id") @db.Uuid
+  approvalRequest    ApprovalRequest          @relation(fields: [approvalRequestId], references: [id], onDelete: Cascade)
+  workflowStepId     String                   @map("workflow_step_id") @db.Uuid
+  workflowStep       WorkflowStep             @relation(fields: [workflowStepId], references: [id], onDelete: Restrict)
+  stepNumber         Int                      @map("step_number")
+  stepName           String                   @map("step_name")
+  executionMode      WorkflowExecutionMode    @default(SEQUENTIAL) @map("execution_mode")
+  approverType       WorkflowApproverType     @map("approver_type")
+  assignedRoleId     String?                  @map("assigned_role_id") @db.Uuid
+  assignedRole       Role?                    @relation("ApprovalStepAssignedRole", fields: [assignedRoleId], references: [id], onDelete: SetNull)
+  assignedEmployeeId String?                  @map("assigned_employee_id") @db.Uuid
+  assignedEmployee   Employee?                @relation("ApprovalStepAssignedEmployee", fields: [assignedEmployeeId], references: [id], onDelete: SetNull)
+  branchScope        WorkflowBranchScope      @default(REQUEST_BRANCH) @map("branch_scope")
+  specificBranchId   String?                  @map("specific_branch_id") @db.Uuid
+  isMandatory        Boolean                  @default(true) @map("is_mandatory")
+  dueAt              DateTime?                @map("due_at")
+  escalationAt       DateTime?                @map("escalation_at")
+  escalationTargetType EscalationRecipientType? @map("escalation_target_type")
+  maxEscalationAttempts Int                   @default(1) @map("max_escalation_attempts")
+  escalationCount    Int                      @default(0) @map("escalation_count")
+  lastEscalatedAt    DateTime?                @map("last_escalated_at")
+  status             ApprovalStepStatus       @default(WAITING)
+  actedByUserId      String?                  @map("acted_by_user_id") @db.Uuid
+  actedByUser        User?                    @relation("ApprovalStepActor", fields: [actedByUserId], references: [id], onDelete: SetNull)
+  actedAt            DateTime?                @map("acted_at")
+  remarks            String?
+  createdAt          DateTime                 @default(now()) @map("created_at")
+  updatedAt          DateTime                 @updatedAt @map("updated_at")
+  actions            ApprovalAction[]
+
+  @@index([approvalRequestId, stepNumber, status])
+  @@index([companyId, status, dueAt])
+  @@map("approval_step_instances")
+}
+
+model ApprovalAction {
+  id                String                @id @default(uuid()) @db.Uuid
+  companyId         String                @map("company_id") @db.Uuid
+  company           Company               @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  approvalRequestId String                @map("approval_request_id") @db.Uuid
+  approvalRequest   ApprovalRequest       @relation(fields: [approvalRequestId], references: [id], onDelete: Cascade)
+  stepInstanceId    String?               @map("step_instance_id") @db.Uuid
+  stepInstance      ApprovalStepInstance? @relation(fields: [stepInstanceId], references: [id], onDelete: SetNull)
+  stepNumber        Int?                  @map("step_number")
+  actionType        ApprovalActionType    @map("action_type")
+  actorUserId       String                @map("actor_user_id") @db.Uuid
+  actorUser         User                  @relation("ApprovalActionActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  actorEmployeeId   String?               @map("actor_employee_id") @db.Uuid
+  actorEmployee     Employee?             @relation("ApprovalActionActorEmployee", fields: [actorEmployeeId], references: [id], onDelete: SetNull)
+  remarks           String?
+  metadata          Json?
+  createdAt         DateTime              @default(now()) @map("created_at")
+
+  @@index([approvalRequestId, createdAt])
+  @@map("approval_actions")
+}
+
+model TaskSequence {
+  companyId String   @id @map("company_id") @db.Uuid
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  lastValue Int      @default(0) @map("last_value")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("task_sequences")
+}
+
+model Task {
+  id                   String           @id @default(uuid()) @db.Uuid
+  companyId            String           @map("company_id") @db.Uuid
+  company              Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  taskCode             String           @map("task_code")
+  title                String
+  description          String?
+  createdByUserId      String           @map("created_by_user_id") @db.Uuid
+  createdByUser        User             @relation("TaskCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  assignedByEmployeeId String?          @map("assigned_by_employee_id") @db.Uuid
+  assignedByEmployee   Employee?        @relation("TaskAssignerEmployee", fields: [assignedByEmployeeId], references: [id], onDelete: SetNull)
+  branchId             String?          @map("branch_id") @db.Uuid
+  branch               Branch?          @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  departmentId         String?          @map("department_id") @db.Uuid
+  department           Department?      @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  relatedModule        String?          @map("related_module")
+  relatedRecordId      String?          @map("related_record_id") @db.Uuid
+  priority             TaskPriority     @default(MEDIUM)
+  startDate            DateTime?        @map("start_date")
+  dueDate              DateTime         @map("due_date")
+  completionDate       DateTime?        @map("completion_date")
+  estimatedHours       Decimal?         @map("estimated_hours") @db.Decimal(8, 2)
+  progressPercentage   Int              @default(0) @map("progress_percentage")
+  status               TaskStatus       @default(PENDING)
+  createdAt            DateTime         @default(now()) @map("created_at")
+  updatedAt            DateTime         @updatedAt @map("updated_at")
+  assignments          TaskAssignment[]
+  comments             TaskComment[]
+  attachments          TaskAttachment[]
+  history              TaskHistory[]
+
+  @@unique([companyId, taskCode])
+  @@index([companyId, status, dueDate])
+  @@index([companyId, branchId, departmentId])
+  @@map("tasks")
+}
+
+model TaskAssignment {
+  id                 String    @id @default(uuid()) @db.Uuid
+  companyId          String    @map("company_id") @db.Uuid
+  company            Company   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  taskId             String    @map("task_id") @db.Uuid
+  task               Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  employeeId         String    @map("employee_id") @db.Uuid
+  employee           Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  isActive           Boolean   @default(true) @map("is_active")
+  assignedByUserId   String?   @map("assigned_by_user_id") @db.Uuid
+  assignedByUser     User?     @relation("TaskAssigner", fields: [assignedByUserId], references: [id], onDelete: SetNull)
+  assignedAt         DateTime  @default(now()) @map("assigned_at")
+  unassignedByUserId String?   @map("unassigned_by_user_id") @db.Uuid
+  unassignedByUser   User?     @relation("TaskUnassigner", fields: [unassignedByUserId], references: [id], onDelete: SetNull)
+  unassignedAt       DateTime? @map("unassigned_at")
+  note               String?
+
+  @@index([taskId, isActive])
+  @@index([companyId, employeeId, isActive])
+  @@map("task_assignments")
+}
+
+model TaskComment {
+  id                 String           @id @default(uuid()) @db.Uuid
+  companyId          String           @map("company_id") @db.Uuid
+  company            Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  taskId             String           @map("task_id") @db.Uuid
+  task               Task             @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  authorUserId       String           @map("author_user_id") @db.Uuid
+  authorUser         User             @relation("TaskCommentAuthor", fields: [authorUserId], references: [id], onDelete: Restrict)
+  authorEmployeeId   String?          @map("author_employee_id") @db.Uuid
+  authorEmployee     Employee?        @relation(fields: [authorEmployeeId], references: [id], onDelete: SetNull)
+  comment            String
+  progressPercentage Int?             @map("progress_percentage")
+  createdAt          DateTime         @default(now()) @map("created_at")
+  updatedAt          DateTime         @updatedAt @map("updated_at")
+  attachments        TaskAttachment[]
+
+  @@index([taskId, createdAt])
+  @@map("task_comments")
+}
+
+model TaskAttachment {
+  id               String        @id @default(uuid()) @db.Uuid
+  companyId        String        @map("company_id") @db.Uuid
+  company          Company       @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  taskId           String        @map("task_id") @db.Uuid
+  task             Task          @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  commentId        String?       @map("comment_id") @db.Uuid
+  comment          TaskComment?  @relation(fields: [commentId], references: [id], onDelete: SetNull)
+  fileName         String        @map("file_name")
+  originalName     String        @map("original_name")
+  mimeType         String        @map("mime_type")
+  fileSize         Int           @map("file_size")
+  storageKey       String        @map("storage_key")
+  storageDriver    StorageDriver @default(LOCAL) @map("storage_driver")
+  uploadedByUserId String        @map("uploaded_by_user_id") @db.Uuid
+  uploadedByUser   User          @relation("TaskAttachmentUploader", fields: [uploadedByUserId], references: [id], onDelete: Restrict)
+  createdAt        DateTime      @default(now()) @map("created_at")
+
+  @@index([taskId, createdAt])
+  @@map("task_attachments")
+}
+
+model TaskHistory {
+  id            String   @id @default(uuid()) @db.Uuid
+  companyId     String   @map("company_id") @db.Uuid
+  company       Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  taskId        String   @map("task_id") @db.Uuid
+  task          Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  action        String
+  previousValue Json?    @map("previous_value")
+  newValue      Json?    @map("new_value")
+  remarks       String?
+  actorUserId   String   @map("actor_user_id") @db.Uuid
+  actorUser     User     @relation("TaskHistoryActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([taskId, createdAt])
+  @@map("task_history")
+}
+
+model ReminderRule {
+  id                      String              @id @default(uuid()) @db.Uuid
+  companyId               String              @map("company_id") @db.Uuid
+  company                 Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  name                    String
+  targetType              ReminderTargetType  @map("target_type")
+  branchId                String?             @map("branch_id") @db.Uuid
+  branch                  Branch?             @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  departmentId            String?             @map("department_id") @db.Uuid
+  department              Department?         @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  triggerOffsetMinutes    Int                 @default(-1440) @map("trigger_offset_minutes")
+  reminderIntervalMinutes Int                 @default(1440) @map("reminder_interval_minutes")
+  maxReminders            Int                 @default(3) @map("max_reminders")
+  channel                 NotificationChannel @default(EMAIL_AND_SMS)
+  isActive                Boolean             @default(true) @map("is_active")
+  createdById             String?             @map("created_by_id") @db.Uuid
+  createdBy               User?               @relation("ReminderRuleCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById             String?             @map("updated_by_id") @db.Uuid
+  updatedBy               User?               @relation("ReminderRuleUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt               DateTime            @default(now()) @map("created_at")
+  updatedAt               DateTime            @updatedAt @map("updated_at")
+
+  @@index([companyId, targetType, isActive])
+  @@map("reminder_rules")
+}
+
+model EscalationRule {
+  id                      String                  @id @default(uuid()) @db.Uuid
+  companyId               String                  @map("company_id") @db.Uuid
+  company                 Company                 @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  name                    String
+  targetType              EscalationTargetType    @map("target_type")
+  branchId                String?                 @map("branch_id") @db.Uuid
+  branch                  Branch?                 @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  departmentId            String?                 @map("department_id") @db.Uuid
+  department              Department?             @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  delayMinutes            Int                     @default(1440) @map("delay_minutes")
+  escalationRecipientType EscalationRecipientType @map("escalation_recipient_type")
+  recipientEmployeeId     String?                 @map("recipient_employee_id") @db.Uuid
+  recipientEmployee       Employee?               @relation("EscalationRecipientEmployee", fields: [recipientEmployeeId], references: [id], onDelete: SetNull)
+  channel                 NotificationChannel     @default(EMAIL_AND_SMS)
+  maxEscalationAttempts   Int                     @default(2) @map("max_escalation_attempts")
+  repeatIntervalMinutes   Int                     @default(1440) @map("repeat_interval_minutes")
+  isActive                Boolean                 @default(true) @map("is_active")
+  createdById             String?                 @map("created_by_id") @db.Uuid
+  createdBy               User?                   @relation("EscalationRuleCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById             String?                 @map("updated_by_id") @db.Uuid
+  updatedBy               User?                   @relation("EscalationRuleUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt               DateTime                @default(now()) @map("created_at")
+  updatedAt               DateTime                @updatedAt @map("updated_at")
+
+  @@index([companyId, targetType, isActive])
+  @@map("escalation_rules")
+}
+
+model ScheduledJob {
+  id              String             @id @default(uuid()) @db.Uuid
+  companyId       String             @map("company_id") @db.Uuid
+  company         Company            @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  jobType         String             @map("job_type")
+  referenceModule String             @map("reference_module")
+  referenceId     String             @map("reference_id") @db.Uuid
+  ruleId          String?            @map("rule_id") @db.Uuid
+  payload         Json
+  timezone        String             @default("Asia/Kolkata")
+  runAt           DateTime           @map("run_at")
+  status          ScheduledJobStatus @default(PENDING)
+  attempts        Int                @default(0)
+  maxAttempts     Int                @default(3) @map("max_attempts")
+  nextRetryAt     DateTime?          @map("next_retry_at")
+  lastAttemptAt   DateTime?          @map("last_attempt_at")
+  completedAt     DateTime?          @map("completed_at")
+  lastError       String?            @map("last_error")
+  lockedBy        String?            @map("locked_by")
+  lockedAt        DateTime?          @map("locked_at")
+  idempotencyKey  String             @unique @map("idempotency_key")
+  createdAt       DateTime           @default(now()) @map("created_at")
+  updatedAt       DateTime           @updatedAt @map("updated_at")
+
+  @@index([status, runAt])
+  @@index([companyId, referenceModule, referenceId])
+  @@map("scheduled_jobs")
+}
+
+model NotificationLog {
+  id                  String                     @id @default(uuid()) @db.Uuid
+  companyId           String                     @map("company_id") @db.Uuid
+  company             Company                    @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  recipientUserId     String?                    @map("recipient_user_id") @db.Uuid
+  recipientUser       User?                      @relation("NotificationRecipientUser", fields: [recipientUserId], references: [id], onDelete: SetNull)
+  recipientEmployeeId String?                    @map("recipient_employee_id") @db.Uuid
+  recipientEmployee   Employee?                  @relation("NotificationRecipientEmployee", fields: [recipientEmployeeId], references: [id], onDelete: SetNull)
+  recipientEmail      String?                    @map("recipient_email")
+  recipientMobile     String?                    @map("recipient_mobile")
+  channel             NotificationChannel
+  eventType           String                     @map("event_type")
+  referenceModule     String                     @map("reference_module")
+  referenceId         String                     @map("reference_id") @db.Uuid
+  subject             String?
+  body                String
+  status              NotificationDeliveryStatus @default(PENDING)
+  providerResponse    String?                    @map("provider_response")
+  errorMessage        String?                    @map("error_message")
+  sentAt              DateTime?                  @map("sent_at")
+  isRead              Boolean                    @default(false) @map("is_read")
+  readAt              DateTime?                  @map("read_at")
+  createdAt           DateTime                   @default(now()) @map("created_at")
+
+  @@index([companyId, recipientUserId, createdAt])
+  @@index([companyId, referenceModule, referenceId])
+  @@map("notification_logs")
+}
+
+
+// =========================================================
+// PHASE 6: RECRUITMENT MANAGEMENT
+// =========================================================
+
+model VacancySequence {
+  companyId String   @id @map("company_id") @db.Uuid
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  lastValue Int      @default(0) @map("last_value")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("vacancy_sequences")
+}
+
+model CandidateSequence {
+  companyId String   @id @map("company_id") @db.Uuid
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  lastValue Int      @default(0) @map("last_value")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("candidate_sequences")
+}
+
+model ApplicationSequence {
+  companyId String   @id @map("company_id") @db.Uuid
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  lastValue Int      @default(0) @map("last_value")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("application_sequences")
+}
+
+model OfferSequence {
+  companyId String   @id @map("company_id") @db.Uuid
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  lastValue Int      @default(0) @map("last_value")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("offer_sequences")
+}
+
+model JobVacancy {
+  id                  String           @id @default(uuid()) @db.Uuid
+  companyId           String           @map("company_id") @db.Uuid
+  company             Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  vacancyCode         String           @map("vacancy_code")
+  jobTitle            String           @map("job_title")
+  designationId       String?          @map("designation_id") @db.Uuid
+  designationMaster   Designation?     @relation(fields: [designationId], references: [id], onDelete: SetNull)
+  designationTitle    String           @map("designation_title")
+  departmentId        String           @map("department_id") @db.Uuid
+  department          Department       @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  branchId            String           @map("branch_id") @db.Uuid
+  branch              Branch           @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  openPositions       Int              @map("open_positions")
+  filledPositions     Int              @default(0) @map("filled_positions")
+  employmentType      EmploymentType   @default(FULL_TIME) @map("employment_type")
+  minQualification    String           @map("min_qualification")
+  requiredExperience  Decimal          @map("required_experience") @db.Decimal(5, 2)
+  requiredSkills      Json             @map("required_skills")
+  jobDescription      String           @map("job_description")
+  responsibilities    String
+  minSalary           Decimal?         @map("min_salary") @db.Decimal(12, 2)
+  maxSalary           Decimal?         @map("max_salary") @db.Decimal(12, 2)
+  applicationDeadline DateTime?        @map("application_deadline") @db.Date
+  expectedJoiningDate DateTime?        @map("expected_joining_date") @db.Date
+  hiringManagerId     String?          @map("hiring_manager_id") @db.Uuid
+  hiringManager       Employee?        @relation("VacancyHiringManager", fields: [hiringManagerId], references: [id], onDelete: SetNull)
+  recruitmentOwnerId  String?          @map("recruitment_owner_id") @db.Uuid
+  recruitmentOwner    Employee?        @relation("VacancyOwner", fields: [recruitmentOwnerId], references: [id], onDelete: SetNull)
+  status              VacancyStatus    @default(DRAFT)
+  approvedById        String?          @map("approved_by_id") @db.Uuid
+  approvedBy          User?            @relation("VacancyApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  approvedAt          DateTime?        @map("approved_at")
+  createdById         String?          @map("created_by_id") @db.Uuid
+  createdBy           User?            @relation("VacancyCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById         String?          @map("updated_by_id") @db.Uuid
+  updatedBy           User?            @relation("VacancyUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt           DateTime         @default(now()) @map("created_at")
+  updatedAt           DateTime         @updatedAt @map("updated_at")
+  history             VacancyHistory[]
+  applications        JobApplication[]
+  interviews          Interview[]
+  offers              RecruitmentOffer[]
+
+  @@unique([companyId, vacancyCode])
+  @@index([companyId, status, branchId, departmentId])
+  @@map("job_vacancies")
+}
+
+model VacancyHistory {
+  id             String         @id @default(uuid()) @db.Uuid
+  companyId      String         @map("company_id") @db.Uuid
+  company        Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  vacancyId      String         @map("vacancy_id") @db.Uuid
+  vacancy        JobVacancy     @relation(fields: [vacancyId], references: [id], onDelete: Cascade)
+  previousStatus VacancyStatus? @map("previous_status")
+  newStatus      VacancyStatus  @map("new_status")
+  action         String
+  remarks        String?
+  metadata       Json?
+  actorUserId    String?        @map("actor_user_id") @db.Uuid
+  actorUser      User?          @relation("VacancyHistoryActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  createdAt      DateTime       @default(now()) @map("created_at")
+
+  @@index([vacancyId, createdAt])
+  @@map("vacancy_history")
+}
+
+model CandidateSource {
+  id           String           @id @default(uuid()) @db.Uuid
+  companyId    String           @map("company_id") @db.Uuid
+  company      Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  name         String
+  code         String
+  description  String?
+  isActive     Boolean          @default(true) @map("is_active")
+  createdAt    DateTime         @default(now()) @map("created_at")
+  updatedAt    DateTime         @updatedAt @map("updated_at")
+  candidates   Candidate[]
+  applications JobApplication[]
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive])
+  @@map("candidate_sources")
+}
+
+model Candidate {
+  id                     String              @id @default(uuid()) @db.Uuid
+  companyId              String              @map("company_id") @db.Uuid
+  company                Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  candidateCode          String              @map("candidate_code")
+  fullName               String              @map("full_name")
+  email                  String
+  mobileNumber           String              @map("mobile_number")
+  alternateContactNumber String?             @map("alternate_contact_number")
+  address                String?
+  city                   String?
+  state                  String?
+  qualification          String?
+  specialization         String?
+  totalExperienceYears   Decimal?            @map("total_experience_years") @db.Decimal(5, 2)
+  currentCompany         String?             @map("current_company")
+  currentDesignation     String?             @map("current_designation")
+  currentSalary          Decimal?            @map("current_salary") @db.Decimal(12, 2)
+  expectedSalary         Decimal?            @map("expected_salary") @db.Decimal(12, 2)
+  noticePeriodDays       Int?                @map("notice_period_days")
+  skills                 Json?
+  resumeKey              String?             @map("resume_key")
+  resumeDriver           StorageDriver?      @map("resume_driver")
+  sourceId               String?             @map("source_id") @db.Uuid
+  source                 CandidateSource?    @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  sourceName             String?             @map("source_name")
+  consentGiven           Boolean             @default(true) @map("consent_given")
+  consentRecordedAt      DateTime?           @map("consent_recorded_at")
+  retentionUntil         DateTime?           @map("retention_until") @db.Date
+  isArchived             Boolean             @default(false) @map("is_archived")
+  duplicateFlagged       Boolean             @default(false) @map("duplicate_flagged")
+  duplicateReviewNotes   String?             @map("duplicate_review_notes")
+  createdById            String?             @map("created_by_id") @db.Uuid
+  createdBy              User?               @relation("CandidateCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById            String?             @map("updated_by_id") @db.Uuid
+  updatedBy              User?               @relation("CandidateUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt              DateTime            @default(now()) @map("created_at")
+  updatedAt              DateTime            @updatedAt @map("updated_at")
+  documents              CandidateDocument[]
+  applications           JobApplication[]
+  interviews             Interview[]
+  offers                 RecruitmentOffer[]
+  employeeLinks          CandidateEmployeeLink[]
+
+  @@unique([companyId, candidateCode])
+  @@index([companyId, email])
+  @@index([companyId, mobileNumber])
+  @@index([companyId, isArchived])
+  @@map("candidates")
+}
+
+model CandidateDocument {
+  id               String                @id @default(uuid()) @db.Uuid
+  companyId        String                @map("company_id") @db.Uuid
+  company          Company               @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  candidateId      String                @map("candidate_id") @db.Uuid
+  candidate        Candidate             @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  documentType     CandidateDocumentType @map("document_type")
+  documentName     String                @map("document_name")
+  originalFileName String                @map("original_file_name")
+  mimeType         String                @map("mime_type")
+  fileSize         Int                   @map("file_size")
+  storageKey       String                @map("storage_key")
+  storageDriver    StorageDriver         @default(LOCAL) @map("storage_driver")
+  isConfidential   Boolean               @default(false) @map("is_confidential")
+  retentionUntil   DateTime?             @map("retention_until") @db.Date
+  isActive         Boolean               @default(true) @map("is_active")
+  uploadedById     String?               @map("uploaded_by_id") @db.Uuid
+  uploadedBy       User?                 @relation("CandidateDocUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+  uploadedAt       DateTime              @default(now()) @map("uploaded_at")
+
+  @@index([candidateId, documentType, isActive])
+  @@map("candidate_documents")
+}
+
+model JobApplication {
+  id                       String                    @id @default(uuid()) @db.Uuid
+  companyId                String                    @map("company_id") @db.Uuid
+  company                  Company                   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  applicationCode          String                    @map("application_code")
+  candidateId              String                    @map("candidate_id") @db.Uuid
+  candidate                Candidate                 @relation(fields: [candidateId], references: [id], onDelete: Restrict)
+  vacancyId                String                    @map("vacancy_id") @db.Uuid
+  vacancy                  JobVacancy                @relation(fields: [vacancyId], references: [id], onDelete: Restrict)
+  branchId                 String                    @map("branch_id") @db.Uuid
+  branch                   Branch                    @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  departmentId             String                    @map("department_id") @db.Uuid
+  department               Department                @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  applicationDate          DateTime                  @default(now()) @map("application_date") @db.Date
+  sourceId                 String?                   @map("source_id") @db.Uuid
+  source                   CandidateSource?          @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  sourceName               String?                   @map("source_name")
+  assignedRecruiterId      String?                   @map("assigned_recruiter_id") @db.Uuid
+  assignedRecruiter        Employee?                 @relation("ApplicationRecruiter", fields: [assignedRecruiterId], references: [id], onDelete: SetNull)
+  currentStage             ApplicationStage          @default(APPLIED) @map("current_stage")
+  screeningScore           Int?                      @map("screening_score")
+  screeningCriteria        Json?                     @map("screening_criteria")
+  screeningRemarks         String?                   @map("screening_remarks")
+  screenedById             String?                   @map("screened_by_id") @db.Uuid
+  screenedBy               User?                     @relation("ApplicationScreener", fields: [screenedById], references: [id], onDelete: SetNull)
+  screenedAt               DateTime?                 @map("screened_at")
+  selectionRemarks         String?                   @map("selection_remarks")
+  selectedById             String?                   @map("selected_by_id") @db.Uuid
+  selectedBy               User?                     @relation("ApplicationSelector", fields: [selectedById], references: [id], onDelete: SetNull)
+  selectedAt               DateTime?                 @map("selected_at")
+  selectionApprovedById    String?                   @map("selection_approved_by_id") @db.Uuid
+  selectionApprovedBy      User?                     @relation("ApplicationSelectionApprover", fields: [selectionApprovedById], references: [id], onDelete: SetNull)
+  selectionApprovedAt      DateTime?                 @map("selection_approved_at")
+  proposedDesignationId    String?                   @map("proposed_designation_id") @db.Uuid
+  proposedDesignation      Designation?              @relation("ApplicationProposedDesignation", fields: [proposedDesignationId], references: [id], onDelete: SetNull)
+  proposedDesignationTitle String?                   @map("proposed_designation_title")
+  proposedBranchId         String?                   @map("proposed_branch_id") @db.Uuid
+  proposedBranch           Branch?                   @relation("ApplicationProposedBranch", fields: [proposedBranchId], references: [id], onDelete: SetNull)
+  proposedDepartmentId     String?                   @map("proposed_department_id") @db.Uuid
+  proposedDepartment       Department?               @relation("ApplicationProposedDept", fields: [proposedDepartmentId], references: [id], onDelete: SetNull)
+  proposedSalary           Decimal?                  @map("proposed_salary") @db.Decimal(12, 2)
+  expectedJoiningDate      DateTime?                 @map("expected_joining_date") @db.Date
+  isActive                 Boolean                   @default(true) @map("is_active")
+  createdById              String?                   @map("created_by_id") @db.Uuid
+  createdBy                User?                     @relation("ApplicationCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById              String?                   @map("updated_by_id") @db.Uuid
+  updatedBy                User?                     @relation("ApplicationUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt                DateTime                  @default(now()) @map("created_at")
+  updatedAt                DateTime                  @updatedAt @map("updated_at")
+  stageHistory             ApplicationStageHistory[]
+  interviews               Interview[]
+  offers                   RecruitmentOffer[]
+  employeeLink             CandidateEmployeeLink?
+
+  @@unique([companyId, applicationCode])
+  @@index([companyId, vacancyId, currentStage])
+  @@index([companyId, candidateId, vacancyId, isActive])
+  @@index([companyId, branchId, departmentId])
+  @@map("job_applications")
+}
+
+model ApplicationStageHistory {
+  id            String            @id @default(uuid()) @db.Uuid
+  companyId     String            @map("company_id") @db.Uuid
+  company       Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  applicationId String            @map("application_id") @db.Uuid
+  application   JobApplication    @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  fromStage     ApplicationStage? @map("from_stage")
+  toStage       ApplicationStage  @map("to_stage")
+  remarks       String?
+  metadata      Json?
+  changedById   String?           @map("changed_by_id") @db.Uuid
+  changedBy     User?             @relation("ApplicationStageChanger", fields: [changedById], references: [id], onDelete: SetNull)
+  changedAt     DateTime          @default(now()) @map("changed_at")
+
+  @@index([applicationId, changedAt])
+  @@map("application_stage_history")
+}
+
+model Interview {
+  id             String                @id @default(uuid()) @db.Uuid
+  companyId      String                @map("company_id") @db.Uuid
+  company        Company               @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  applicationId  String                @map("application_id") @db.Uuid
+  application    JobApplication        @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  candidateId    String                @map("candidate_id") @db.Uuid
+  candidate      Candidate             @relation(fields: [candidateId], references: [id], onDelete: Restrict)
+  vacancyId      String                @map("vacancy_id") @db.Uuid
+  vacancy        JobVacancy            @relation(fields: [vacancyId], references: [id], onDelete: Restrict)
+  interviewRound String                @map("interview_round")
+  interviewType  InterviewType         @map("interview_type")
+  interviewDate  DateTime              @map("interview_date") @db.Date
+  startTime      String                @map("start_time")
+  endTime        String                @map("end_time")
+  location       String?
+  meetingLink    String?               @map("meeting_link")
+  instructions   String?
+  status         InterviewStatus       @default(SCHEDULED)
+  overrideReason String?               @map("override_reason")
+  createdById    String?               @map("created_by_id") @db.Uuid
+  createdBy      User?                 @relation("InterviewCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById    String?               @map("updated_by_id") @db.Uuid
+  updatedBy      User?                 @relation("InterviewUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt      DateTime              @default(now()) @map("created_at")
+  updatedAt      DateTime              @updatedAt @map("updated_at")
+  assignments    InterviewAssignment[]
+  feedbacks      InterviewFeedback[]
+
+  @@index([companyId, interviewDate, status])
+  @@index([applicationId, interviewDate])
+  @@map("interviews")
+}
+
+model InterviewAssignment {
+  id                    String    @id @default(uuid()) @db.Uuid
+  companyId             String    @map("company_id") @db.Uuid
+  company               Company   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  interviewId           String    @map("interview_id") @db.Uuid
+  interview             Interview @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+  interviewerEmployeeId String    @map("interviewer_employee_id") @db.Uuid
+  interviewerEmployee   Employee  @relation(fields: [interviewerEmployeeId], references: [id], onDelete: Cascade)
+  isLead                Boolean   @default(false) @map("is_lead")
+  assignedAt            DateTime  @default(now()) @map("assigned_at")
+
+  @@unique([interviewId, interviewerEmployeeId])
+  @@index([interviewerEmployeeId])
+  @@map("interview_assignments")
+}
+
+model InterviewFeedback {
+  id                    String                     @id @default(uuid()) @db.Uuid
+  companyId             String                     @map("company_id") @db.Uuid
+  company               Company                    @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  interviewId           String                     @map("interview_id") @db.Uuid
+  interview             Interview                  @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+  interviewerEmployeeId String                     @map("interviewer_employee_id") @db.Uuid
+  interviewerEmployee   Employee                   @relation(fields: [interviewerEmployeeId], references: [id], onDelete: Restrict)
+  communicationScore    Int                        @map("communication_score")
+  technicalScore        Int                        @map("technical_score")
+  experienceScore       Int                        @map("experience_score")
+  suitabilityScore      Int                        @map("suitability_score")
+  overallScore          Decimal                    @map("overall_score") @db.Decimal(5, 2)
+  scoringScaleMax       Int                        @default(5) @map("scoring_scale_max")
+  customCriteriaScores  Json?                      @map("custom_criteria_scores")
+  strengths             String?
+  areasOfConcern        String?                    @map("areas_of_concern")
+  recommendation        InterviewRecommendation
+  remarks               String?
+  isConfidential        Boolean                    @default(true) @map("is_confidential")
+  submittedAt           DateTime                   @default(now()) @map("submitted_at")
+  updatedAt             DateTime                   @updatedAt @map("updated_at")
+  history               InterviewFeedbackHistory[]
+
+  @@unique([interviewId, interviewerEmployeeId])
+  @@index([companyId, interviewId])
+  @@map("interview_feedback")
+}
+
+model InterviewFeedbackHistory {
+  id              String            @id @default(uuid()) @db.Uuid
+  companyId       String            @map("company_id") @db.Uuid
+  company         Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  feedbackId      String            @map("feedback_id") @db.Uuid
+  feedback        InterviewFeedback @relation(fields: [feedbackId], references: [id], onDelete: Cascade)
+  previousValues  Json              @map("previous_values")
+  newValues       Json              @map("new_values")
+  amendmentReason String            @map("amendment_reason")
+  amendedById     String            @map("amended_by_id") @db.Uuid
+  amendedBy       User              @relation("FeedbackAmender", fields: [amendedById], references: [id], onDelete: Restrict)
+  amendedAt       DateTime          @default(now()) @map("amended_at")
+
+  @@index([feedbackId, amendedAt])
+  @@map("interview_feedback_history")
+}
+
+model OfferTemplate {
+  id                 String             @id @default(uuid()) @db.Uuid
+  companyId          String             @map("company_id") @db.Uuid
+  company            Company            @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  name               String
+  code               String
+  employmentType     EmploymentType?    @map("employment_type")
+  termsAndConditions String             @map("terms_and_conditions")
+  headerNote         String?            @map("header_note")
+  footerNote         String?            @map("footer_note")
+  isActive           Boolean            @default(true) @map("is_active")
+  createdById        String?            @map("created_by_id") @db.Uuid
+  createdBy          User?              @relation("OfferTemplateCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById        String?            @map("updated_by_id") @db.Uuid
+  updatedBy          User?              @relation("OfferTemplateUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt          DateTime           @default(now()) @map("created_at")
+  updatedAt          DateTime           @updatedAt @map("updated_at")
+  offers             RecruitmentOffer[]
+
+  @@unique([companyId, code])
+  @@index([companyId, isActive])
+  @@map("offer_templates")
+}
+
+model RecruitmentOffer {
+  id                    String         @id @default(uuid()) @db.Uuid
+  companyId             String         @map("company_id") @db.Uuid
+  company               Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  offerNumber           String         @map("offer_number")
+  candidateId           String         @map("candidate_id") @db.Uuid
+  candidate             Candidate      @relation(fields: [candidateId], references: [id], onDelete: Restrict)
+  applicationId         String         @map("application_id") @db.Uuid
+  application           JobApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  vacancyId             String         @map("vacancy_id") @db.Uuid
+  vacancy               JobVacancy     @relation(fields: [vacancyId], references: [id], onDelete: Restrict)
+  branchId              String         @map("branch_id") @db.Uuid
+  branch                Branch         @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  departmentId          String         @map("department_id") @db.Uuid
+  department            Department     @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  designationId         String?        @map("designation_id") @db.Uuid
+  designationMaster     Designation?   @relation(fields: [designationId], references: [id], onDelete: SetNull)
+  designationTitle      String         @map("designation_title")
+  employmentType        EmploymentType @default(FULL_TIME) @map("employment_type")
+  templateId            String?        @map("template_id") @db.Uuid
+  template              OfferTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  proposedJoiningDate   DateTime       @map("proposed_joining_date") @db.Date
+  offerExpiryDate       DateTime       @map("offer_expiry_date") @db.Date
+  probationPeriodMonths Int            @default(6) @map("probation_period_months")
+  basicSalary           Decimal        @map("basic_salary") @db.Decimal(12, 2)
+  hra                   Decimal        @default(0) @db.Decimal(12, 2)
+  allowances            Decimal        @default(0) @db.Decimal(12, 2)
+  grossSalary           Decimal        @map("gross_salary") @db.Decimal(12, 2)
+  proposedCtc           Decimal        @map("proposed_ctc") @db.Decimal(12, 2)
+  termsAndConditions    String         @map("terms_and_conditions")
+  signatoryName         String         @map("signatory_name")
+  signatoryDesignation  String         @map("signatory_designation")
+  status                OfferStatus    @default(DRAFT)
+  pdfStorageKey         String?        @map("pdf_storage_key")
+  pdfStorageDriver      StorageDriver? @map("pdf_storage_driver")
+  approvedById          String?        @map("approved_by_id") @db.Uuid
+  approvedBy            User?          @relation("OfferApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  approvedAt            DateTime?      @map("approved_at")
+  releasedAt            DateTime?      @map("released_at")
+  respondedAt           DateTime?      @map("responded_at")
+  responseRemarks       String?        @map("response_remarks")
+  acceptanceDocKey      String?        @map("acceptance_doc_key")
+  acceptanceDocDriver   StorageDriver? @map("acceptance_doc_driver")
+  createdById           String?        @map("created_by_id") @db.Uuid
+  createdBy             User?          @relation("OfferCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById           String?        @map("updated_by_id") @db.Uuid
+  updatedBy             User?          @relation("OfferUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt             DateTime       @default(now()) @map("created_at")
+  updatedAt             DateTime       @updatedAt @map("updated_at")
+  versions              OfferVersion[]
+
+  @@unique([companyId, offerNumber])
+  @@index([companyId, applicationId, status])
+  @@index([companyId, candidateId])
+  @@map("recruitment_offers")
+}
+
+model OfferVersion {
+  id               String           @id @default(uuid()) @db.Uuid
+  companyId        String           @map("company_id") @db.Uuid
+  company          Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  offerId          String           @map("offer_id") @db.Uuid
+  offer            RecruitmentOffer @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  versionNumber    Int              @map("version_number")
+  snapshotPayload  Json             @map("snapshot_payload")
+  pdfStorageKey    String           @map("pdf_storage_key")
+  pdfStorageDriver StorageDriver    @default(LOCAL) @map("pdf_storage_driver")
+  createdById      String?          @map("created_by_id") @db.Uuid
+  createdBy        User?            @relation("OfferVersionCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt        DateTime         @default(now()) @map("created_at")
+
+  @@unique([offerId, versionNumber])
+  @@map("offer_versions")
+}
+
+model CandidateEmployeeLink {
+  id            String         @id @default(uuid()) @db.Uuid
+  companyId     String         @map("company_id") @db.Uuid
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  candidateId   String         @map("candidate_id") @db.Uuid
+  candidate     Candidate      @relation(fields: [candidateId], references: [id], onDelete: Restrict)
+  applicationId String         @unique @map("application_id") @db.Uuid
+  application   JobApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  employeeId    String         @unique @map("employee_id") @db.Uuid
+  employee      Employee       @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  convertedById String         @map("converted_by_id") @db.Uuid
+  convertedBy   User           @relation("CandidateConverter", fields: [convertedById], references: [id], onDelete: Restrict)
+  convertedAt   DateTime       @default(now()) @map("converted_at")
+
+  @@index([companyId, candidateId])
+  @@map("candidate_employee_links")
 }

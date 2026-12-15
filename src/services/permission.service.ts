@@ -126,8 +126,21 @@ export function isSubsetPermission(
   );
 }
 
-function makePermissionKey(departmentId: string, moduleId: string): string {
+export function hasPrismaModel(db: DbClient | PrismaClient, modelName: string): boolean {
+  return Boolean((db as unknown as Record<string, unknown>)[modelName]);
+}
+
+export function makePermissionKey(departmentId: string, moduleId: string): string {
   return `${departmentId}:${moduleId}`;
+}
+
+export function makeBranchPermissionKey(
+  branchId: string,
+  departmentId: string,
+  moduleId: string,
+  featureId?: string | null,
+): string {
+  return `${branchId}:${departmentId}:${moduleId}:${featureId ?? '*'}`;
 }
 
 export function normalizeModuleCode(code: string): string {
@@ -780,4 +793,878 @@ export async function verifyPermissionsCheckService(
     moduleCode: input.moduleCode,
     action: input.action,
   });
+}
+
+// ============================================================================
+// Phase 4: Branch & Feature-Level Permission Resolution
+// Company -> Branch -> Department -> Module -> Feature -> Action
+// ============================================================================
+
+export interface EffectiveFeaturePermission extends PermissionFlags {
+  featureId: string;
+  featureCode: string;
+  featureName: string;
+}
+
+export interface EffectiveBranchDepartmentAccess {
+  departmentId: string;
+  departmentName: string;
+  departmentCode: string | null;
+  roles: Array<{
+    roleId: string;
+    roleName: string;
+    roleCode: string | null;
+  }>;
+  modules: Array<
+    EffectiveModulePermission & {
+      features: EffectiveFeaturePermission[];
+    }
+  >;
+}
+
+export interface EffectiveBranchAccess {
+  branchId: string;
+  branchCode: string;
+  branchName: string;
+  branchType: string;
+  isPrimary: boolean;
+  isBranchManager: boolean;
+  departments: EffectiveBranchDepartmentAccess[];
+}
+
+export interface UserBranchEffectiveAccess {
+  userId: string;
+  companyId: string;
+  role: UserRole;
+  adminAccessMode: AdminAccessMode;
+  isUnrestricted: boolean;
+  branches: EffectiveBranchAccess[];
+  branchPermissionMap: Map<string, PermissionFlags>;
+}
+
+export async function resolveModuleFeature(
+  db: DbClient,
+  companyId: string,
+  moduleId: string,
+  ref: { featureId?: string; featureCode?: string },
+) {
+  if (!hasPrismaModel(db, 'moduleFeature')) {
+    return null;
+  }
+  const repo = (db as PrismaClient).moduleFeature;
+  if (ref.featureId) {
+    return repo.findFirst({
+      where: { id: ref.featureId, companyId, moduleId },
+    });
+  }
+  if (ref.featureCode) {
+    return repo.findFirst({
+      where: {
+        companyId,
+        moduleId,
+        code: { equals: normalizeModuleCode(ref.featureCode), mode: 'insensitive' },
+      },
+    });
+  }
+  return null;
+}
+
+export async function getUserBranchEffectiveAccess(
+  db: DbClient,
+  companyId: string,
+  userId: string,
+): Promise<UserBranchEffectiveAccess> {
+  const prismaClient = db as PrismaClient;
+  const user = await prismaClient.user.findFirst({
+    where: { id: userId, companyId },
+    select: {
+      id: true,
+      companyId: true,
+      role: true,
+      adminAccessMode: true,
+      isActive: true,
+      employee: {
+        select: {
+          id: true,
+          departmentId: true,
+          employeeDepartments: {
+            include: { department: true },
+          },
+          ...(hasPrismaModel(db, 'employeeBranchAssignment')
+            ? {
+                branchAssignments: {
+                  where: { status: 'ACTIVE' },
+                  include: { branch: true },
+                },
+              }
+            : {}),
+        },
+      },
+    },
+  });
+
+  if (!user) {
+    throw new NotFoundError('User not found', 'USER_NOT_FOUND');
+  }
+
+  const adminAccessMode = user.adminAccessMode ?? AdminAccessMode.FULL;
+  const isUnrestricted =
+    user.role === UserRole.SUPER_ADMIN ||
+    (user.role === UserRole.ADMIN && adminAccessMode === AdminAccessMode.FULL);
+
+  const branchPermissionMap = new Map<string, PermissionFlags>();
+
+  if (!hasPrismaModel(db, 'branch')) {
+    return {
+      userId: user.id,
+      companyId: user.companyId,
+      role: user.role,
+      adminAccessMode,
+      isUnrestricted,
+      branches: [],
+      branchPermissionMap,
+    };
+  }
+
+  if (isUnrestricted) {
+    const [activeBranches, activeDepartments, activeModules] = await Promise.all([
+      prismaClient.branch.findMany({
+        where: { companyId, isActive: true },
+        orderBy: { branchCode: 'asc' },
+      }),
+      prismaClient.department.findMany({
+        where: { companyId, isActive: true },
+        orderBy: { name: 'asc' },
+      }),
+      prismaClient.module.findMany({
+        where: { companyId, isActive: true },
+        include: hasPrismaModel(db, 'moduleFeature')
+          ? { features: { where: { isActive: true }, orderBy: { code: 'asc' } } }
+          : undefined,
+        orderBy: { name: 'asc' },
+      }),
+    ]);
+
+    const branches: EffectiveBranchAccess[] = activeBranches.map((br) => ({
+      branchId: br.id,
+      branchCode: br.branchCode,
+      branchName: br.name,
+      branchType: br.branchType,
+      isPrimary: false,
+      isBranchManager: Boolean(user.employee && br.branchManagerEmployeeId === user.employee.id),
+      departments: activeDepartments.map((dept) => ({
+        departmentId: dept.id,
+        departmentName: dept.name,
+        departmentCode: dept.code,
+        roles: [],
+        modules: activeModules.map((mod: any) => {
+          branchPermissionMap.set(
+            makeBranchPermissionKey(br.id, dept.id, mod.id, null),
+            { ...FULL_PERMISSION_FLAGS },
+          );
+          const features: EffectiveFeaturePermission[] = (mod.features ?? []).map((f: any) => {
+            branchPermissionMap.set(
+              makeBranchPermissionKey(br.id, dept.id, mod.id, f.id),
+              { ...FULL_PERMISSION_FLAGS },
+            );
+            return {
+              featureId: f.id,
+              featureCode: f.code,
+              featureName: f.name,
+              ...FULL_PERMISSION_FLAGS,
+            };
+          });
+          return {
+            moduleId: mod.id,
+            moduleCode: mod.code,
+            moduleName: mod.name,
+            ...FULL_PERMISSION_FLAGS,
+            features,
+          };
+        }),
+      })),
+    }));
+
+    return {
+      userId: user.id,
+      companyId: user.companyId,
+      role: user.role,
+      adminAccessMode,
+      isUnrestricted: true,
+      branches,
+      branchPermissionMap,
+    };
+  }
+
+  const [branchRoles, branchGrants] = await Promise.all([
+    hasPrismaModel(db, 'branchRoleAssignment')
+      ? prismaClient.branchRoleAssignment.findMany({
+          where: { userId: user.id, companyId },
+          include: {
+            branch: true,
+            department: true,
+            role: {
+              include: {
+                permissions: {
+                  include: {
+                    module: true,
+                    ...(hasPrismaModel(db, 'moduleFeature') ? { feature: true } : {}),
+                  },
+                },
+              },
+            },
+          },
+        })
+      : [],
+    hasPrismaModel(db, 'branchPermissionGrant')
+      ? prismaClient.branchPermissionGrant.findMany({
+          where: { userId: user.id, companyId },
+          include: {
+            branch: true,
+            department: true,
+            module: true,
+            ...(hasPrismaModel(db, 'moduleFeature') ? { feature: true } : {}),
+          },
+        })
+      : [],
+  ]);
+
+  const allowedBranchIds = new Set<string>();
+  const primaryBranchIds = new Set<string>();
+  const allowedDeptIds = new Set<string>();
+  const empBranches = (user.employee as any)?.branchAssignments ?? [];
+  for (const eba of empBranches) {
+    if (eba.branch?.isActive) {
+      allowedBranchIds.add(eba.branchId);
+      if (eba.isPrimary) {
+        primaryBranchIds.add(eba.branchId);
+      }
+    }
+  }
+  if (user.role === UserRole.EMPLOYEE && user.employee) {
+    for (const ed of user.employee.employeeDepartments) {
+      if (ed.department.isActive) {
+        allowedDeptIds.add(ed.departmentId);
+      }
+    }
+  }
+
+  const isBranchAllowed = (branchId: string) =>
+    user.role === UserRole.EMPLOYEE ? allowedBranchIds.has(branchId) : true;
+  const isDeptAllowed = (departmentId: string) =>
+    user.role === UserRole.EMPLOYEE ? allowedDeptIds.has(departmentId) : true;
+
+  type MutableDeptEntry = {
+    departmentId: string;
+    departmentName: string;
+    departmentCode: string | null;
+    roles: Map<string, { roleId: string; roleName: string; roleCode: string | null }>;
+    modules: Map<
+      string,
+      EffectiveModulePermission & { featuresMap: Map<string, EffectiveFeaturePermission> }
+    >;
+  };
+
+  type MutableBranchEntry = {
+    branchId: string;
+    branchCode: string;
+    branchName: string;
+    branchType: string;
+    isPrimary: boolean;
+    isBranchManager: boolean;
+    departments: Map<string, MutableDeptEntry>;
+  };
+
+  const branchMap = new Map<string, MutableBranchEntry>();
+
+  const ensureBranch = (br: {
+    id: string;
+    branchCode: string;
+    name: string;
+    branchType: string;
+    branchManagerEmployeeId: string | null;
+  }): MutableBranchEntry => {
+    let entry = branchMap.get(br.id);
+    if (!entry) {
+      entry = {
+        branchId: br.id,
+        branchCode: br.branchCode,
+        branchName: br.name,
+        branchType: br.branchType,
+        isPrimary: primaryBranchIds.has(br.id),
+        isBranchManager: Boolean(user.employee && br.branchManagerEmployeeId === user.employee.id),
+        departments: new Map(),
+      };
+      branchMap.set(br.id, entry);
+    }
+    return entry;
+  };
+
+  // Include active employee branch memberships even if no permissions assigned yet
+  for (const eba of empBranches) {
+    if (eba.branch?.isActive) {
+      ensureBranch(eba.branch);
+    }
+  }
+
+  const ensureDept = (
+    branchEntry: MutableBranchEntry,
+    dept: { id: string; name: string; code: string | null },
+  ): MutableDeptEntry => {
+    let dEntry = branchEntry.departments.get(dept.id);
+    if (!dEntry) {
+      dEntry = {
+        departmentId: dept.id,
+        departmentName: dept.name,
+        departmentCode: dept.code,
+        roles: new Map(),
+        modules: new Map(),
+      };
+      branchEntry.departments.set(dept.id, dEntry);
+    }
+    return dEntry;
+  };
+
+  const mergeGrant = (
+    branchEntry: MutableBranchEntry,
+    deptEntry: MutableDeptEntry,
+    mod: { id: string; code: string; name: string },
+    feat: { id: string; code: string; name: string } | null | undefined,
+    flags: PermissionFlags,
+  ) => {
+    const permKey = makeBranchPermissionKey(
+      branchEntry.branchId,
+      deptEntry.departmentId,
+      mod.id,
+      feat?.id ?? null,
+    );
+    const merged = mergePermissionFlags(
+      branchPermissionMap.get(permKey) ?? EMPTY_PERMISSION_FLAGS,
+      flags,
+    );
+    branchPermissionMap.set(permKey, merged);
+
+    let modEntry = deptEntry.modules.get(mod.id);
+    if (!modEntry) {
+      modEntry = {
+        moduleId: mod.id,
+        moduleCode: mod.code,
+        moduleName: mod.name,
+        ...EMPTY_PERMISSION_FLAGS,
+        featuresMap: new Map(),
+      };
+      deptEntry.modules.set(mod.id, modEntry);
+    }
+
+    if (feat) {
+      modEntry.featuresMap.set(feat.id, {
+        featureId: feat.id,
+        featureCode: feat.code,
+        featureName: feat.name,
+        ...merged,
+      });
+      // Also reflect whether any feature grants exist in module summary if module-wide isn't set
+      const modMerged = mergePermissionFlags(modEntry, merged);
+      modEntry.canRead = modMerged.canRead;
+      modEntry.canWrite = modMerged.canWrite;
+      modEntry.canEdit = modMerged.canEdit;
+      modEntry.canDelete = modMerged.canDelete;
+      modEntry.canApprove = modMerged.canApprove;
+      modEntry.canExport = modMerged.canExport;
+    } else {
+      const modMerged = mergePermissionFlags(modEntry, merged);
+      modEntry.canRead = modMerged.canRead;
+      modEntry.canWrite = modMerged.canWrite;
+      modEntry.canEdit = modMerged.canEdit;
+      modEntry.canDelete = modMerged.canDelete;
+      modEntry.canApprove = modMerged.canApprove;
+      modEntry.canExport = modMerged.canExport;
+    }
+  };
+
+  for (const bra of branchRoles as any[]) {
+    if (!bra.branch?.isActive || !bra.department?.isActive || !bra.role?.isActive) {
+      continue;
+    }
+    if (!isBranchAllowed(bra.branchId) || !isDeptAllowed(bra.departmentId)) {
+      continue;
+    }
+    if (bra.role.departmentId !== null && bra.role.departmentId !== bra.departmentId) {
+      continue;
+    }
+
+    const brEntry = ensureBranch(bra.branch);
+    const deptEntry = ensureDept(brEntry, bra.department);
+    deptEntry.roles.set(bra.role.id, {
+      roleId: bra.role.id,
+      roleName: bra.role.name,
+      roleCode: bra.role.code,
+    });
+
+    for (const rp of bra.role.permissions ?? []) {
+      if (!rp.module?.isActive) continue;
+      if (rp.departmentId !== null && rp.departmentId !== bra.departmentId) continue;
+      if (rp.feature && !rp.feature.isActive) continue;
+
+      mergeGrant(brEntry, deptEntry, rp.module, rp.feature, {
+        canRead: Boolean(rp.canRead),
+        canWrite: Boolean(rp.canWrite),
+        canEdit: Boolean(rp.canEdit),
+        canDelete: Boolean(rp.canDelete),
+        canApprove: Boolean(rp.canApprove),
+        canExport: Boolean(rp.canExport),
+      });
+    }
+  }
+
+  for (const bpg of branchGrants as any[]) {
+    if (!bpg.branch?.isActive || !bpg.department?.isActive || !bpg.module?.isActive) {
+      continue;
+    }
+    if (bpg.feature && !bpg.feature.isActive) {
+      continue;
+    }
+    if (!isBranchAllowed(bpg.branchId) || !isDeptAllowed(bpg.departmentId)) {
+      continue;
+    }
+
+    const brEntry = ensureBranch(bpg.branch);
+    const deptEntry = ensureDept(brEntry, bpg.department);
+    mergeGrant(brEntry, deptEntry, bpg.module, bpg.feature, {
+      canRead: Boolean(bpg.canRead),
+      canWrite: Boolean(bpg.canWrite),
+      canEdit: Boolean(bpg.canEdit),
+      canDelete: Boolean(bpg.canDelete),
+      canApprove: Boolean(bpg.canApprove),
+      canExport: Boolean(bpg.canExport),
+    });
+  }
+
+  const branches: EffectiveBranchAccess[] = Array.from(branchMap.values())
+    .sort((a, b) =>
+      a.isPrimary === b.isPrimary
+        ? a.branchCode.localeCompare(b.branchCode)
+        : a.isPrimary
+          ? -1
+          : 1,
+    )
+    .map((br) => ({
+      branchId: br.branchId,
+      branchCode: br.branchCode,
+      branchName: br.branchName,
+      branchType: br.branchType,
+      isPrimary: br.isPrimary,
+      isBranchManager: br.isBranchManager,
+      departments: Array.from(br.departments.values())
+        .sort((a, b) => a.departmentName.localeCompare(b.departmentName))
+        .map((d) => ({
+          departmentId: d.departmentId,
+          departmentName: d.departmentName,
+          departmentCode: d.departmentCode,
+          roles: Array.from(d.roles.values()).sort((a, b) => a.roleName.localeCompare(b.roleName)),
+          modules: Array.from(d.modules.values())
+            .sort((a, b) => a.moduleCode.localeCompare(b.moduleCode))
+            .map((m) => ({
+              moduleId: m.moduleId,
+              moduleCode: m.moduleCode,
+              moduleName: m.moduleName,
+              canRead: m.canRead,
+              canWrite: m.canWrite,
+              canEdit: m.canEdit,
+              canDelete: m.canDelete,
+              canApprove: m.canApprove,
+              canExport: m.canExport,
+              features: Array.from(m.featuresMap.values()).sort((a, b) =>
+                a.featureCode.localeCompare(b.featureCode),
+              ),
+            })),
+        })),
+    }));
+
+  return {
+    userId: user.id,
+    companyId: user.companyId,
+    role: user.role,
+    adminAccessMode,
+    isUnrestricted: false,
+    branches,
+    branchPermissionMap,
+  };
+}
+
+export async function checkBranchDepartmentModulePermission(
+  db: DbClient,
+  companyId: string,
+  userId: string,
+  params: {
+    branchId: string;
+    departmentId: string;
+    moduleId?: string;
+    moduleCode?: string;
+    featureId?: string;
+    featureCode?: string;
+    action: PermissionAction;
+  },
+): Promise<{
+  allowed: boolean;
+  reason?: string;
+  effective: PermissionFlags;
+}> {
+  if (!hasPrismaModel(db, 'branch')) {
+    return {
+      allowed: false,
+      reason: 'BRANCH_MODEL_UNAVAILABLE',
+      effective: { ...EMPTY_PERMISSION_FLAGS },
+    };
+  }
+
+  const [branch, department, mod] = await Promise.all([
+    (db as PrismaClient).branch.findFirst({
+      where: { id: params.branchId, companyId },
+      select: { id: true, isActive: true },
+    }),
+    db.department.findFirst({
+      where: { id: params.departmentId, companyId },
+      select: { id: true, isActive: true },
+    }),
+    resolveModule(db, companyId, {
+      moduleId: params.moduleId,
+      moduleCode: params.moduleCode,
+    }),
+  ]);
+
+  if (!branch || !branch.isActive) {
+    return {
+      allowed: false,
+      reason: 'BRANCH_NOT_FOUND_OR_INACTIVE',
+      effective: { ...EMPTY_PERMISSION_FLAGS },
+    };
+  }
+
+  if (!department || !department.isActive) {
+    return {
+      allowed: false,
+      reason: 'DEPARTMENT_NOT_FOUND_OR_INACTIVE',
+      effective: { ...EMPTY_PERMISSION_FLAGS },
+    };
+  }
+
+  if (!mod || !mod.isActive) {
+    return {
+      allowed: false,
+      reason: 'MODULE_NOT_FOUND_OR_INACTIVE',
+      effective: { ...EMPTY_PERMISSION_FLAGS },
+    };
+  }
+
+  let featureId: string | null = null;
+  if (params.featureId || params.featureCode) {
+    const feat = await resolveModuleFeature(db, companyId, mod.id, {
+      featureId: params.featureId,
+      featureCode: params.featureCode,
+    });
+    if (!feat || !feat.isActive) {
+      return {
+        allowed: false,
+        reason: 'FEATURE_NOT_FOUND_OR_INACTIVE',
+        effective: { ...EMPTY_PERMISSION_FLAGS },
+      };
+    }
+    featureId = feat.id;
+  }
+
+  const access = await getUserBranchEffectiveAccess(db, companyId, userId);
+  if (access.isUnrestricted) {
+    return {
+      allowed: true,
+      effective: { ...FULL_PERMISSION_FLAGS },
+    };
+  }
+
+  const moduleWideFlags =
+    access.branchPermissionMap.get(
+      makeBranchPermissionKey(branch.id, department.id, mod.id, null),
+    ) ?? EMPTY_PERMISSION_FLAGS;
+
+  const featureFlags = featureId
+    ? access.branchPermissionMap.get(
+        makeBranchPermissionKey(branch.id, department.id, mod.id, featureId),
+      ) ?? EMPTY_PERMISSION_FLAGS
+    : EMPTY_PERMISSION_FLAGS;
+
+  const combined = featureId
+    ? mergePermissionFlags(moduleWideFlags, featureFlags)
+    : moduleWideFlags;
+
+  const allowed = hasPermissionAction(combined, params.action);
+  return {
+    allowed,
+    ...(allowed ? {} : { reason: 'INSUFFICIENT_BRANCH_PERMISSION' }),
+    effective: combined,
+  };
+}
+
+export async function assertBranchDepartmentModulePermission(
+  db: DbClient,
+  actor: AuthContext,
+  params: {
+    branchId: string;
+    departmentId: string;
+    moduleId?: string;
+    moduleCode?: string;
+    featureId?: string;
+    featureCode?: string;
+    action: PermissionAction;
+  },
+): Promise<void> {
+  if (hasFullCompanyAuthority(actor)) {
+    return;
+  }
+
+  const result = await checkBranchDepartmentModulePermission(
+    db,
+    actor.companyId,
+    actor.userId,
+    params,
+  );
+  if (!result.allowed) {
+    throw new ForbiddenError(
+      `Missing ${params.action} permission for module ${params.moduleCode ?? params.moduleId} in this branch and department`,
+      'INSUFFICIENT_PERMISSION',
+    );
+  }
+}
+
+export async function getAuthorizedBranchIdsForModuleAction(
+  db: DbClient,
+  actor: AuthContext,
+  moduleCode: string,
+  action: PermissionAction,
+  featureCode?: string,
+): Promise<string[] | null> {
+  if (hasFullCompanyAuthority(actor)) {
+    return null;
+  }
+
+  if (!hasPrismaModel(db, 'branch')) {
+    return [];
+  }
+
+  const mod = await resolveModule(db, actor.companyId, { moduleCode });
+  if (!mod || !mod.isActive) {
+    return [];
+  }
+
+  let featureId: string | null = null;
+  if (featureCode) {
+    const feat = await resolveModuleFeature(db, actor.companyId, mod.id, { featureCode });
+    if (!feat || !feat.isActive) {
+      return [];
+    }
+    featureId = feat.id;
+  }
+
+  const access = await getUserBranchEffectiveAccess(db, actor.companyId, actor.userId);
+  const authorizedBranchIds: string[] = [];
+
+  for (const br of access.branches) {
+    let branchAllowed = false;
+    for (const dept of br.departments) {
+      const moduleWideFlags =
+        access.branchPermissionMap.get(
+          makeBranchPermissionKey(br.branchId, dept.departmentId, mod.id, null),
+        ) ?? EMPTY_PERMISSION_FLAGS;
+      const featFlags = featureId
+        ? access.branchPermissionMap.get(
+            makeBranchPermissionKey(br.branchId, dept.departmentId, mod.id, featureId),
+          ) ?? EMPTY_PERMISSION_FLAGS
+        : EMPTY_PERMISSION_FLAGS;
+
+      const combined = featureId
+        ? mergePermissionFlags(moduleWideFlags, featFlags)
+        : moduleWideFlags;
+
+      if (hasPermissionAction(combined, action)) {
+        branchAllowed = true;
+        break;
+      }
+    }
+    if (branchAllowed) {
+      authorizedBranchIds.push(br.branchId);
+    }
+  }
+
+  return authorizedBranchIds;
+}
+
+export async function assertActorHasBranchModulePermission(
+  db: DbClient,
+  actor: AuthContext,
+  moduleCode: string,
+  action: PermissionAction,
+  candidateBranchIds?: string[],
+  featureCode?: string,
+): Promise<string[] | null> {
+  const authorizedBranchIds = await getAuthorizedBranchIdsForModuleAction(
+    db,
+    actor,
+    moduleCode,
+    action,
+    featureCode,
+  );
+
+  if (authorizedBranchIds === null) {
+    return null;
+  }
+
+  if (candidateBranchIds) {
+    const allowedSet = new Set(authorizedBranchIds);
+    const hasOverlap = candidateBranchIds.some((id) => allowedSet.has(id));
+    if (!hasOverlap) {
+      throw new ForbiddenError(
+        `Missing ${action} permission for module ${moduleCode}${featureCode ? ` (${featureCode})` : ''} in the target branch(es)`,
+        'INSUFFICIENT_PERMISSION',
+      );
+    }
+    return authorizedBranchIds;
+  }
+
+  if (authorizedBranchIds.length === 0) {
+    throw new ForbiddenError(
+      `Missing ${action} permission for module ${moduleCode}${featureCode ? ` (${featureCode})` : ''}`,
+      'INSUFFICIENT_PERMISSION',
+    );
+  }
+
+  return authorizedBranchIds;
+}
+
+/**
+ * Helper for HR & ERP services: resolves whether the actor is restricted to specific branches
+ * (because they have branch-level permissions/roles/assignments) vs legacy department-only scope.
+ * Returns:
+ * - `null` if actor has full company authority (`SUPER_ADMIN` or `FULL` `ADMIN`)
+ * - `{ mode: 'BRANCH', branchIds }` if actor has branch-specific access configuration or `requestedBranchId` is specified
+ * - `{ mode: 'DEPARTMENT', departmentIds }` if actor has no branch-specific configuration and no `requestedBranchId`
+ */
+export async function resolveActorBranchOrDepartmentScope(
+  db: DbClient,
+  actor: AuthContext,
+  params: {
+    moduleCode: string;
+    action: PermissionAction;
+    featureCode?: string;
+    requestedBranchId?: string;
+    requestedDepartmentId?: string;
+    candidateBranchIds?: string[];
+    candidateDepartmentIds?: string[];
+  },
+): Promise<{
+  branchIds: string[] | null;
+  departmentIds: string[] | null;
+}> {
+  if (hasFullCompanyAuthority(actor)) {
+    return {
+      branchIds: params.requestedBranchId ? [params.requestedBranchId] : null,
+      departmentIds: params.requestedDepartmentId ? [params.requestedDepartmentId] : null,
+    };
+  }
+
+  const hasBranchModels =
+    hasPrismaModel(db, 'branch') &&
+    hasPrismaModel(db, 'branchRoleAssignment') &&
+    hasPrismaModel(db, 'branchPermissionGrant');
+
+  if (params.requestedBranchId) {
+    if (!hasBranchModels) {
+      throw new ForbiddenError('Branch authorization is not available', 'INSUFFICIENT_PERMISSION');
+    }
+    const branch = await (db as PrismaClient).branch.findFirst({
+      where: { id: params.requestedBranchId, companyId: actor.companyId },
+      select: { id: true, isActive: true },
+    });
+    if (!branch) {
+      throw new NotFoundError('Branch not found', 'BRANCH_NOT_FOUND');
+    }
+
+    if (params.requestedDepartmentId) {
+      await assertBranchDepartmentModulePermission(db, actor, {
+        branchId: params.requestedBranchId,
+        departmentId: params.requestedDepartmentId,
+        moduleCode: params.moduleCode,
+        featureCode: params.featureCode,
+        action: params.action,
+      });
+      return {
+        branchIds: [params.requestedBranchId],
+        departmentIds: [params.requestedDepartmentId],
+      };
+    }
+
+    const authorizedBranchIds = await assertActorHasBranchModulePermission(
+      db,
+      actor,
+      params.moduleCode,
+      params.action,
+      [params.requestedBranchId],
+      params.featureCode,
+    );
+    return {
+      branchIds: [params.requestedBranchId],
+      departmentIds: authorizedBranchIds ? null : null,
+    };
+  }
+
+  // Check if actor has any branch-level roles or permission grants in this company
+  if (hasBranchModels) {
+    const prismaClient = db as PrismaClient;
+    const [branchRoleCount, branchGrantCount] = await Promise.all([
+      prismaClient.branchRoleAssignment.count({
+        where: { userId: actor.userId, companyId: actor.companyId },
+      }),
+      prismaClient.branchPermissionGrant.count({
+        where: { userId: actor.userId, companyId: actor.companyId },
+      }),
+    ]);
+
+    if (branchRoleCount > 0 || branchGrantCount > 0) {
+      const authorizedBranchIds = await assertActorHasBranchModulePermission(
+        db,
+        actor,
+        params.moduleCode,
+        params.action,
+        params.candidateBranchIds,
+        params.featureCode,
+      );
+      return {
+        branchIds: authorizedBranchIds,
+        departmentIds: params.requestedDepartmentId ? [params.requestedDepartmentId] : null,
+      };
+    }
+  }
+
+  // Fallback to legacy department-level RBAC for Phase 2/3 users without branch-level grants
+  if (params.requestedDepartmentId) {
+    await assertDepartmentModulePermission(db, actor, {
+      departmentId: params.requestedDepartmentId,
+      moduleCode: params.moduleCode,
+      action: params.action,
+    });
+    return {
+      branchIds: null,
+      departmentIds: [params.requestedDepartmentId],
+    };
+  }
+
+  const departmentIds = await assertActorHasModulePermissionInAnyDepartment(
+    db,
+    actor,
+    params.moduleCode,
+    params.action,
+    params.candidateDepartmentIds,
+  );
+  return {
+    branchIds: null,
+    departmentIds,
+  };
 }

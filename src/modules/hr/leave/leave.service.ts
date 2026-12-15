@@ -3,8 +3,9 @@ import { AuthContext } from '../../../middleware/auth.middleware';
 import { DbClient, recordAuditLog, RequestContext } from '../../../services/audit.service';
 import {
   assertActorHasModulePermissionInAnyDepartment,
-  assertDepartmentModulePermission,
   hasFullCompanyAuthority,
+  hasPrismaModel,
+  resolveActorBranchOrDepartmentScope,
 } from '../../../services/permission.service';
 import {
   ConflictError,
@@ -32,6 +33,13 @@ import {
   UpdateLeaveRequestInput,
   UpdateLeaveTypeInput,
 } from '../hr.validation';
+import {
+  approveApprovalRequest,
+  createAndSubmitApprovalRequestTx,
+  notifyActiveStepApprovers,
+  rejectApprovalRequest,
+} from '../../workflow/approval.service';
+import { findMatchingActiveWorkflow } from '../../workflow/workflow.service';
 
 const leaveRequestInclude = {
   employee: {
@@ -80,7 +88,70 @@ type LeaveRequestWithRelations = Prisma.LeaveRequestGetPayload<{
   include: typeof leaveRequestInclude;
 }>;
 
-export function toLeaveRequestSummary(record: LeaveRequestWithRelations) {
+function buildLeaveRequestInclude(db: PrismaClient | Prisma.TransactionClient) {
+  return {
+    ...leaveRequestInclude,
+    ...(hasPrismaModel(db, 'branch')
+      ? {
+          branch: {
+            select: {
+              id: true,
+              branchCode: true,
+              name: true,
+              city: true,
+            },
+          },
+        }
+      : {}),
+  };
+}
+
+async function resolveLeaveBranchId(
+  prisma: PrismaClient,
+  companyId: string,
+  employeeId: string,
+  requestedBranchId?: string,
+): Promise<string | null> {
+  if (!hasPrismaModel(prisma, 'branch') || !hasPrismaModel(prisma, 'employeeBranchAssignment')) {
+    if (requestedBranchId) {
+      throw new ValidationError('Branch management is not available', 'BRANCH_UNAVAILABLE');
+    }
+    return null;
+  }
+
+  if (requestedBranchId) {
+    const branch = await prisma.branch.findFirst({
+      where: { id: requestedBranchId, companyId },
+      select: { id: true, isActive: true },
+    });
+    if (!branch) {
+      throw new NotFoundError('Branch not found', 'BRANCH_NOT_FOUND');
+    }
+    if (!branch.isActive) {
+      throw new ValidationError('Cannot submit leave request for an inactive branch', 'INACTIVE_BRANCH');
+    }
+    const assignment = await prisma.employeeBranchAssignment.findFirst({
+      where: { companyId, employeeId, branchId: requestedBranchId, status: 'ACTIVE' },
+      select: { id: true },
+    });
+    if (!assignment) {
+      throw new ValidationError(
+        'Employee is not actively assigned to the specified branch',
+        'EMPLOYEE_NOT_IN_BRANCH',
+      );
+    }
+    return requestedBranchId;
+  }
+
+  const primaryAssignment = await prisma.employeeBranchAssignment.findFirst({
+    where: { companyId, employeeId, status: 'ACTIVE', branch: { isActive: true } },
+    orderBy: [{ isPrimary: 'desc' }, { assignmentStartDate: 'asc' }],
+    select: { branchId: true },
+  });
+  return primaryAssignment?.branchId ?? null;
+}
+
+export function toLeaveRequestSummary(record: LeaveRequestWithRelations & { branch?: any }) {
   return {
     id: record.id,
     companyId: record.companyId,
@@ -90,6 +161,7 @@ export function toLeaveRequestSummary(record: LeaveRequestWithRelations) {
     employeeEmail: record.employee.user.email,
     designation: record.employee.designation,
     department: record.department,
+    ...(record.branch !== undefined ? { branch: record.branch } : {}),
     leaveType: {
       id: record.leaveType.id,
       name: record.leaveType.name,
@@ -470,6 +542,7 @@ export async function listLeaveBalances(
     getCompanyCalendarDate(new Date(), settings.timezoneOffsetMinutes).getUTCFullYear();
 
   let authorizedDeptIds: string[] | null = null;
+  let authorizedBranchIds: string[] | null = null;
   if (query.departmentId) {
     const dept = await prisma.department.findFirst({
       where: { id: query.departmentId, companyId: actor.companyId },
@@ -478,22 +551,16 @@ export async function listLeaveBalances(
     if (!dept) {
       throw new NotFoundError('Department not found', 'DEPARTMENT_NOT_FOUND');
     }
-    if (!hasFullCompanyAuthority(actor)) {
-      await assertDepartmentModulePermission(prisma, actor, {
-        departmentId: query.departmentId,
-        moduleCode: HR_MODULE_CODES.LEAVE,
-        action: 'READ',
-      });
-    }
-    authorizedDeptIds = [query.departmentId];
-  } else {
-    authorizedDeptIds = await assertActorHasModulePermissionInAnyDepartment(
-      prisma,
-      actor,
-      HR_MODULE_CODES.LEAVE,
-      'READ',
-    );
   }
+
+  const scope = await resolveActorBranchOrDepartmentScope(prisma, actor, {
+    moduleCode: HR_MODULE_CODES.LEAVE,
+    action: 'READ',
+    requestedBranchId: query.branchId,
+    requestedDepartmentId: query.departmentId,
+  });
+  authorizedDeptIds = scope.departmentIds;
+  authorizedBranchIds = scope.branchIds;
 
   const employees = await prisma.employee.findMany({
     where: {
@@ -505,6 +572,13 @@ export async function listLeaveBalances(
               { departmentId: { in: authorizedDeptIds } },
               { employeeDepartments: { some: { departmentId: { in: authorizedDeptIds } } } },
             ],
+          }
+        : {}),
+      ...(authorizedBranchIds !== null
+        ? {
+            branchAssignments: {
+              some: { branchId: { in: authorizedBranchIds }, status: 'ACTIVE' },
+            },
           }
         : {}),
     },
@@ -681,6 +755,13 @@ export async function createLeaveRequest(
     throw new ValidationError('Cannot apply for an inactive leave type', 'INACTIVE_LEAVE_TYPE');
   }
 
+  const targetBranchId = await resolveLeaveBranchId(
+    prisma,
+    actor.companyId,
+    targetEmployee.id,
+    input.branchId,
+  );
+
   const startDate = parseCalendarDate(input.startDate);
   const endDate = parseCalendarDate(input.endDate);
   const totalDays = calculateInclusiveCalendarDays(startDate, endDate);
@@ -735,6 +816,7 @@ export async function createLeaveRequest(
         companyId: actor.companyId,
         employeeId: targetEmployee.id,
         departmentId: targetEmployee.departmentId,
+        ...(hasPrismaModel(prisma, 'branch') ? { branchId: targetBranchId } : {}),
         leaveTypeId: leaveType.id,
         startDate,
         endDate,
@@ -743,7 +825,7 @@ export async function createLeaveRequest(
         status: LeaveRequestStatus.PENDING,
         createdById: actor.userId,
       },
-      include: leaveRequestInclude,
+      include: buildLeaveRequestInclude(prisma),
     });
 
     await recordAuditLog(tx, {
@@ -755,6 +837,7 @@ export async function createLeaveRequest(
         employeeId: targetEmployee.id,
         employeeCode: targetEmployee.employeeCode,
         departmentId: targetEmployee.departmentId,
+        branchId: targetBranchId,
         leaveTypeId: leaveType.id,
         leaveTypeCode: leaveType.code,
         startDate: input.startDate,
@@ -765,10 +848,58 @@ export async function createLeaveRequest(
       context,
     });
 
-    return request;
+    let approvalSubmission: Awaited<ReturnType<typeof createAndSubmitApprovalRequestTx>> | null =
+      null;
+    if (hasPrismaModel(prisma, 'workflow')) {
+      const matchedWorkflow = await findMatchingActiveWorkflow(tx, {
+        companyId: actor.companyId,
+        applicableModule: HR_MODULE_CODES.LEAVE,
+        requestType: 'LEAVE_REQUEST',
+        branchId: targetBranchId,
+        departmentId: targetEmployee.departmentId,
+      });
+      if (matchedWorkflow) {
+        approvalSubmission = await createAndSubmitApprovalRequestTx(tx, {
+          companyId: actor.companyId,
+          actor,
+          skipSourceValidation: true,
+          input: {
+            workflowId: matchedWorkflow.id,
+            sourceModule: HR_MODULE_CODES.LEAVE,
+            requestType: 'LEAVE_REQUEST',
+            sourceRecordId: request.id,
+            branchId: targetBranchId,
+            departmentId: targetEmployee.departmentId,
+            description: `Leave request (${leaveType.code}, ${totalDays} day(s)): ${input.reason}`,
+            asDraft: false,
+          },
+          context,
+        });
+      }
+    }
+
+    return { request, approvalSubmission };
   });
 
-  return toLeaveRequestSummary(created);
+  if (created.approvalSubmission) {
+    await notifyActiveStepApprovers(
+      prisma,
+      {},
+      {
+        companyId: actor.companyId,
+        approvalRequest: created.approvalSubmission.approvalRequest,
+        stepNumber: 1,
+        stepTemplates: created.approvalSubmission.firstStepTemplates,
+      },
+    );
+    return {
+      ...toLeaveRequestSummary(created.request),
+      approvalRequestId: created.approvalSubmission.approvalRequest.id,
+      approvalRequestCode: created.approvalSubmission.approvalRequest.requestCode,
+    };
+  }
+
+  return toLeaveRequestSummary(created.request);
 }
 
 export async function getMyLeaveRequests(
@@ -793,7 +924,7 @@ export async function getMyLeaveRequests(
     prisma.leaveRequest.count({ where }),
     prisma.leaveRequest.findMany({
       where,
-      include: leaveRequestInclude,
+      include: buildLeaveRequestInclude(prisma),
       orderBy: { createdAt: 'desc' },
       skip,
       take: query.limit,
@@ -820,7 +951,6 @@ export async function listLeaveRequests(
   await ensureHrBootstrap(prisma, actor.companyId);
 
   const action = query.format === 'csv' ? 'EXPORT' : 'READ';
-  let authorizedDeptIds: string[] | null = null;
   if (query.departmentId) {
     const dept = await prisma.department.findFirst({
       where: { id: query.departmentId, companyId: actor.companyId },
@@ -829,22 +959,16 @@ export async function listLeaveRequests(
     if (!dept) {
       throw new NotFoundError('Department not found', 'DEPARTMENT_NOT_FOUND');
     }
-    if (!hasFullCompanyAuthority(actor)) {
-      await assertDepartmentModulePermission(prisma, actor, {
-        departmentId: query.departmentId,
-        moduleCode: HR_MODULE_CODES.LEAVE,
-        action,
-      });
-    }
-    authorizedDeptIds = [query.departmentId];
-  } else {
-    authorizedDeptIds = await assertActorHasModulePermissionInAnyDepartment(
-      prisma,
-      actor,
-      HR_MODULE_CODES.LEAVE,
-      action,
-    );
   }
+
+  const scope = await resolveActorBranchOrDepartmentScope(prisma, actor, {
+    moduleCode: HR_MODULE_CODES.LEAVE,
+    action,
+    requestedBranchId: query.branchId,
+    requestedDepartmentId: query.departmentId,
+  });
+  const authorizedDeptIds = scope.departmentIds;
+  const authorizedBranchIds = scope.branchIds;
 
   const where: Prisma.LeaveRequestWhereInput = {
     companyId: actor.companyId,
@@ -860,6 +984,7 @@ export async function listLeaveRequests(
           ],
         }
       : {}),
+    ...(authorizedBranchIds !== null ? { branchId: { in: authorizedBranchIds } } : {}),
     ...(query.employeeId ? { employeeId: query.employeeId } : {}),
     ...(query.leaveTypeId ? { leaveTypeId: query.leaveTypeId } : {}),
     ...(query.status ? { status: query.status } : {}),
@@ -881,7 +1006,7 @@ export async function listLeaveRequests(
   if (query.format === 'csv') {
     const records = await prisma.leaveRequest.findMany({
       where,
-      include: leaveRequestInclude,
+      include: buildLeaveRequestInclude(prisma),
       orderBy: { createdAt: 'desc' },
       take: 1000,
     });
@@ -940,7 +1065,7 @@ export async function listLeaveRequests(
     prisma.leaveRequest.count({ where }),
     prisma.leaveRequest.findMany({
       where,
-      include: leaveRequestInclude,
+      include: buildLeaveRequestInclude(prisma),
       orderBy: { createdAt: 'desc' },
       skip,
       take: query.limit,
@@ -1178,13 +1303,92 @@ async function assertCanReviewLeaveRequest(
     employeeDepartments: request.employee.employeeDepartments,
   });
 
-  await assertActorHasModulePermissionInAnyDepartment(
-    prisma,
-    actor,
-    HR_MODULE_CODES.LEAVE,
-    'APPROVE',
-    deptIds,
-  );
+  const reqBranchId = (request as { branchId?: string | null }).branchId;
+  await resolveActorBranchOrDepartmentScope(prisma, actor, {
+    moduleCode: HR_MODULE_CODES.LEAVE,
+    action: 'APPROVE',
+    candidateBranchIds: reqBranchId ? [reqBranchId] : undefined,
+    candidateDepartmentIds: deptIds,
+  });
+}
+
+export async function finalizeApproveLeaveRequestTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    companyId: string;
+    actorUserId: string;
+    requestId: string;
+    comment?: string;
+    context?: RequestContext;
+  },
+) {
+  const fresh = await tx.leaveRequest.findFirst({
+    where: { id: params.requestId, companyId: params.companyId },
+    include: leaveRequestInclude,
+  });
+  if (!fresh) {
+    throw new NotFoundError('Leave request not found', 'LEAVE_REQUEST_NOT_FOUND');
+  }
+  if (fresh.status !== LeaveRequestStatus.PENDING) {
+    throw new ConflictError(
+      `Leave request has already been ${fresh.status.toLowerCase()}`,
+      'LEAVE_ALREADY_PROCESSED',
+    );
+  }
+
+  if (fresh.leaveType.requiresBalance) {
+    const year = fresh.startDate.getUTCFullYear();
+    await ensureEmployeeLeaveBalancesForYear(tx, params.companyId, fresh.employeeId, year);
+    const balance = await tx.leaveBalance.findUnique({
+      where: {
+        employeeId_leaveTypeId_year: {
+          employeeId: fresh.employeeId,
+          leaveTypeId: fresh.leaveTypeId,
+          year,
+        },
+      },
+    });
+    if (balance) {
+      await tx.leaveBalance.update({
+        where: { id: balance.id },
+        data: {
+          pendingDays: Math.max(0, balance.pendingDays - fresh.totalDays),
+          usedDays: balance.usedDays + fresh.totalDays,
+        },
+      });
+    }
+  }
+
+  const updated = await tx.leaveRequest.update({
+    where: { id: fresh.id },
+    data: {
+      status: LeaveRequestStatus.APPROVED,
+      reviewedById: params.actorUserId,
+      reviewedAt: new Date(),
+      reviewComment: params.comment ?? null,
+    },
+    include: leaveRequestInclude,
+  });
+
+  await recordAuditLog(tx, {
+    actorId: params.actorUserId,
+    action: 'LEAVE_REQUEST_APPROVED',
+    entityType: 'LEAVE_REQUEST',
+    entityId: updated.id,
+    metadata: {
+      employeeId: updated.employeeId,
+      employeeCode: updated.employee.employeeCode,
+      departmentId: updated.departmentId,
+      leaveTypeCode: updated.leaveType.code,
+      startDate: formatCalendarDate(updated.startDate),
+      endDate: formatCalendarDate(updated.endDate),
+      totalDays: updated.totalDays,
+      comment: params.comment ?? null,
+    },
+    context: params.context,
+  });
+
+  return updated;
 }
 
 export async function approveLeaveRequest(
@@ -1205,79 +1409,117 @@ export async function approveLeaveRequest(
     throw new NotFoundError('Leave request not found', 'LEAVE_REQUEST_NOT_FOUND');
   }
 
+  if (hasPrismaModel(prisma, 'approvalRequest')) {
+    const activeApproval = await prisma.approvalRequest.findFirst({
+      where: {
+        companyId: actor.companyId,
+        sourceModule: HR_MODULE_CODES.LEAVE,
+        requestType: 'LEAVE_REQUEST',
+        sourceRecordId: existing.id,
+        status: { in: ['PENDING', 'IN_PROGRESS', 'RETURNED_FOR_CORRECTION'] },
+      },
+      select: { id: true },
+    });
+    if (activeApproval) {
+      await approveApprovalRequest(prisma, {}, actor, activeApproval.id, { remarks: comment }, context);
+      const refreshed = await prisma.leaveRequest.findFirst({
+        where: { id: existing.id },
+        include: leaveRequestInclude,
+      });
+      return toLeaveRequestSummary(refreshed!);
+    }
+  }
+
   await assertCanReviewLeaveRequest(prisma, actor, existing);
 
-  const approved = await prisma.$transaction(async (tx) => {
-    const fresh = await tx.leaveRequest.findFirst({
-      where: { id: existing.id },
-      include: leaveRequestInclude,
-    });
-    if (!fresh) {
-      throw new NotFoundError('Leave request not found', 'LEAVE_REQUEST_NOT_FOUND');
-    }
-    if (fresh.status !== LeaveRequestStatus.PENDING) {
-      throw new ConflictError(
-        `Leave request has already been ${fresh.status.toLowerCase()}`,
-        'LEAVE_ALREADY_PROCESSED',
-      );
-    }
-
-    if (fresh.leaveType.requiresBalance) {
-      const year = fresh.startDate.getUTCFullYear();
-      await ensureEmployeeLeaveBalancesForYear(tx, actor.companyId, fresh.employeeId, year);
-      const balance = await tx.leaveBalance.findUnique({
-        where: {
-          employeeId_leaveTypeId_year: {
-            employeeId: fresh.employeeId,
-            leaveTypeId: fresh.leaveTypeId,
-            year,
-          },
-        },
-      });
-      if (balance) {
-        await tx.leaveBalance.update({
-          where: { id: balance.id },
-          data: {
-            pendingDays: Math.max(0, balance.pendingDays - fresh.totalDays),
-            usedDays: balance.usedDays + fresh.totalDays,
-          },
-        });
-      }
-    }
-
-    const updated = await tx.leaveRequest.update({
-      where: { id: fresh.id },
-      data: {
-        status: LeaveRequestStatus.APPROVED,
-        reviewedById: actor.userId,
-        reviewedAt: new Date(),
-        reviewComment: comment ?? null,
-      },
-      include: leaveRequestInclude,
-    });
-
-    await recordAuditLog(tx, {
-      actorId: actor.userId,
-      action: 'LEAVE_REQUEST_APPROVED',
-      entityType: 'LEAVE_REQUEST',
-      entityId: updated.id,
-      metadata: {
-        employeeId: updated.employeeId,
-        employeeCode: updated.employee.employeeCode,
-        departmentId: updated.departmentId,
-        leaveTypeCode: updated.leaveType.code,
-        startDate: formatCalendarDate(updated.startDate),
-        endDate: formatCalendarDate(updated.endDate),
-        totalDays: updated.totalDays,
-        comment: comment ?? null,
-      },
+  const approved = await prisma.$transaction((tx) =>
+    finalizeApproveLeaveRequestTx(tx, {
+      companyId: actor.companyId,
+      actorUserId: actor.userId,
+      requestId: existing.id,
+      comment,
       context,
-    });
-
-    return updated;
-  });
+    }),
+  );
 
   return toLeaveRequestSummary(approved);
+}
+
+export async function finalizeRejectLeaveRequestTx(
+  tx: Prisma.TransactionClient,
+  params: {
+    companyId: string;
+    actorUserId: string;
+    requestId: string;
+    reason: string;
+    context?: RequestContext;
+  },
+) {
+  const fresh = await tx.leaveRequest.findFirst({
+    where: { id: params.requestId, companyId: params.companyId },
+    include: leaveRequestInclude,
+  });
+  if (!fresh) {
+    throw new NotFoundError('Leave request not found', 'LEAVE_REQUEST_NOT_FOUND');
+  }
+  if (fresh.status !== LeaveRequestStatus.PENDING) {
+    throw new ConflictError(
+      `Leave request has already been ${fresh.status.toLowerCase()}`,
+      'LEAVE_ALREADY_PROCESSED',
+    );
+  }
+
+  if (fresh.leaveType.requiresBalance) {
+    const year = fresh.startDate.getUTCFullYear();
+    const balance = await tx.leaveBalance.findUnique({
+      where: {
+        employeeId_leaveTypeId_year: {
+          employeeId: fresh.employeeId,
+          leaveTypeId: fresh.leaveTypeId,
+          year,
+        },
+      },
+    });
+    if (balance) {
+      await tx.leaveBalance.update({
+        where: { id: balance.id },
+        data: {
+          pendingDays: Math.max(0, balance.pendingDays - fresh.totalDays),
+        },
+      });
+    }
+  }
+
+  const updated = await tx.leaveRequest.update({
+    where: { id: fresh.id },
+    data: {
+      status: LeaveRequestStatus.REJECTED,
+      reviewedById: params.actorUserId,
+      reviewedAt: new Date(),
+      reviewComment: params.reason,
+    },
+    include: leaveRequestInclude,
+  });
+
+  await recordAuditLog(tx, {
+    actorId: params.actorUserId,
+    action: 'LEAVE_REQUEST_REJECTED',
+    entityType: 'LEAVE_REQUEST',
+    entityId: updated.id,
+    metadata: {
+      employeeId: updated.employeeId,
+      employeeCode: updated.employee.employeeCode,
+      departmentId: updated.departmentId,
+      leaveTypeCode: updated.leaveType.code,
+      startDate: formatCalendarDate(updated.startDate),
+      endDate: formatCalendarDate(updated.endDate),
+      totalDays: updated.totalDays,
+      rejectionReason: params.reason,
+    },
+    context: params.context,
+  });
+
+  return updated;
 }
 
 export async function rejectLeaveRequest(
@@ -1298,75 +1540,38 @@ export async function rejectLeaveRequest(
     throw new NotFoundError('Leave request not found', 'LEAVE_REQUEST_NOT_FOUND');
   }
 
+  if (hasPrismaModel(prisma, 'approvalRequest')) {
+    const activeApproval = await prisma.approvalRequest.findFirst({
+      where: {
+        companyId: actor.companyId,
+        sourceModule: HR_MODULE_CODES.LEAVE,
+        requestType: 'LEAVE_REQUEST',
+        sourceRecordId: existing.id,
+        status: { in: ['PENDING', 'IN_PROGRESS', 'RETURNED_FOR_CORRECTION'] },
+      },
+      select: { id: true },
+    });
+    if (activeApproval) {
+      await rejectApprovalRequest(prisma, {}, actor, activeApproval.id, { remarks: reason }, context);
+      const refreshed = await prisma.leaveRequest.findFirst({
+        where: { id: existing.id },
+        include: leaveRequestInclude,
+      });
+      return toLeaveRequestSummary(refreshed!);
+    }
+  }
+
   await assertCanReviewLeaveRequest(prisma, actor, existing);
 
-  const rejected = await prisma.$transaction(async (tx) => {
-    const fresh = await tx.leaveRequest.findFirst({
-      where: { id: existing.id },
-      include: leaveRequestInclude,
-    });
-    if (!fresh) {
-      throw new NotFoundError('Leave request not found', 'LEAVE_REQUEST_NOT_FOUND');
-    }
-    if (fresh.status !== LeaveRequestStatus.PENDING) {
-      throw new ConflictError(
-        `Leave request has already been ${fresh.status.toLowerCase()}`,
-        'LEAVE_ALREADY_PROCESSED',
-      );
-    }
-
-    if (fresh.leaveType.requiresBalance) {
-      const year = fresh.startDate.getUTCFullYear();
-      const balance = await tx.leaveBalance.findUnique({
-        where: {
-          employeeId_leaveTypeId_year: {
-            employeeId: fresh.employeeId,
-            leaveTypeId: fresh.leaveTypeId,
-            year,
-          },
-        },
-      });
-      if (balance) {
-        await tx.leaveBalance.update({
-          where: { id: balance.id },
-          data: {
-            pendingDays: Math.max(0, balance.pendingDays - fresh.totalDays),
-          },
-        });
-      }
-    }
-
-    const updated = await tx.leaveRequest.update({
-      where: { id: fresh.id },
-      data: {
-        status: LeaveRequestStatus.REJECTED,
-        reviewedById: actor.userId,
-        reviewedAt: new Date(),
-        reviewComment: reason,
-      },
-      include: leaveRequestInclude,
-    });
-
-    await recordAuditLog(tx, {
-      actorId: actor.userId,
-      action: 'LEAVE_REQUEST_REJECTED',
-      entityType: 'LEAVE_REQUEST',
-      entityId: updated.id,
-      metadata: {
-        employeeId: updated.employeeId,
-        employeeCode: updated.employee.employeeCode,
-        departmentId: updated.departmentId,
-        leaveTypeCode: updated.leaveType.code,
-        startDate: formatCalendarDate(updated.startDate),
-        endDate: formatCalendarDate(updated.endDate),
-        totalDays: updated.totalDays,
-        rejectionReason: reason,
-      },
+  const rejected = await prisma.$transaction((tx) =>
+    finalizeRejectLeaveRequestTx(tx, {
+      companyId: actor.companyId,
+      actorUserId: actor.userId,
+      requestId: existing.id,
+      reason,
       context,
-    });
-
-    return updated;
-  });
+    }),
+  );
 
   return toLeaveRequestSummary(rejected);
 }

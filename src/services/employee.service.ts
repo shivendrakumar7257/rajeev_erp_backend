@@ -26,6 +26,8 @@ import {
   assertActorHasModulePermissionInAnyDepartment,
   assertDepartmentModulePermission,
   hasFullCompanyAuthority,
+  hasPrismaModel,
+  resolveActorBranchOrDepartmentScope,
 } from './permission.service';
 import { buildEmployeeCredentialsSms, buildPasswordResetSms, SmsSender } from './sms.service';
 import { extractManagedStorageKey, storageService } from './storage.service';
@@ -45,6 +47,17 @@ export interface EmployeeDepartmentAssignmentSummary {
   roles: EmployeeDepartmentRoleSummary[];
 }
 
+export interface EmployeeBranchAssignmentSummary {
+  id: string;
+  branchCode: string;
+  name: string;
+  branchType: string;
+  city: string;
+  state: string;
+  isActive: boolean;
+  isPrimary: boolean;
+}
+
 export interface EmployeeSummary {
   id: string;
   employeeId: string;
@@ -54,10 +67,12 @@ export interface EmployeeSummary {
   email: string;
   phoneNumber: string;
   address: string | null;
+  designationId?: string | null;
   designation: string;
   bloodGroup: string;
   photoUrl: string | null;
   joiningDate: Date;
+  reportingManagerId?: string | null;
   department: {
     id: string;
     name: string;
@@ -65,6 +80,8 @@ export interface EmployeeSummary {
     isActive: boolean;
   };
   departments: EmployeeDepartmentAssignmentSummary[];
+  primaryBranch?: EmployeeBranchAssignmentSummary | null;
+  branches?: EmployeeBranchAssignmentSummary[];
   isActive: boolean;
   mustChangePassword: boolean;
   mfaEnabled: boolean;
@@ -80,6 +97,7 @@ export interface ListEmployeesParams {
   limit: number;
   search?: string;
   departmentId?: string;
+  branchId?: string;
   isActive?: boolean;
   designation?: string;
   bloodGroup?: string;
@@ -93,6 +111,19 @@ type EmployeeWithRelations = Employee & {
   };
   department: Department;
   employeeDepartments?: Array<EmployeeDepartment & { department: Department }>;
+  branchAssignments?: Array<{
+    isPrimary: boolean;
+    status: string;
+    branch?: {
+      id: string;
+      branchCode: string;
+      name: string;
+      branchType: string;
+      city: string;
+      state: string;
+      isActive: boolean;
+    };
+  }>;
 };
 
 const employeeInclude = {
@@ -111,7 +142,46 @@ const employeeInclude = {
       department: true,
     },
   },
+  branchAssignments: {
+    where: { status: 'ACTIVE' as const },
+    include: {
+      branch: {
+        select: {
+          id: true,
+          branchCode: true,
+          name: true,
+          branchType: true,
+          city: true,
+          state: true,
+          isActive: true,
+        },
+      },
+    },
+  },
 } satisfies Prisma.EmployeeInclude;
+
+function buildEmployeeInclude(db: PrismaClient | Prisma.TransactionClient): typeof employeeInclude {
+  return {
+    user: {
+      include: {
+        departmentRoles: {
+          include: {
+            role: true,
+          },
+        },
+      },
+    },
+    department: true,
+    employeeDepartments: {
+      include: {
+        department: true,
+      },
+    },
+    ...(hasPrismaModel(db, 'employeeBranchAssignment')
+      ? { branchAssignments: employeeInclude.branchAssignments }
+      : {}),
+  } as typeof employeeInclude;
+}
 
 export function formatEmployeeCode(sequenceNumber: number): string {
   return `EMP-${String(sequenceNumber).padStart(4, '0')}`;
@@ -155,6 +225,23 @@ export function toEmployeeSummary(record: EmployeeWithRelations): EmployeeSummar
           },
         ];
 
+  const assignedBranches: EmployeeBranchAssignmentSummary[] = (record.branchAssignments ?? [])
+    .filter((ba) => Boolean(ba.branch))
+    .map((ba) => ({
+      id: ba.branch!.id,
+      branchCode: ba.branch!.branchCode,
+      name: ba.branch!.name,
+      branchType: ba.branch!.branchType,
+      city: ba.branch!.city,
+      state: ba.branch!.state,
+      isActive: ba.branch!.isActive,
+      isPrimary: ba.isPrimary,
+    }))
+    .sort((a, b) =>
+      a.isPrimary === b.isPrimary ? a.branchCode.localeCompare(b.branchCode) : a.isPrimary ? -1 : 1,
+    );
+  const primaryBranch = assignedBranches.find((b) => b.isPrimary) ?? assignedBranches[0] ?? null;
+
   return {
     id: record.id,
     employeeId: record.employeeCode,
@@ -164,10 +251,14 @@ export function toEmployeeSummary(record: EmployeeWithRelations): EmployeeSummar
     email: record.user.email,
     phoneNumber: record.user.mobileNumber,
     address: record.user.address,
+    ...(record.designationId !== undefined ? { designationId: record.designationId } : {}),
     designation: record.designation,
     bloodGroup: record.bloodGroup,
     photoUrl: record.photoUrl,
     joiningDate: record.joiningDate ?? record.createdAt,
+    ...(record.reportingManagerId !== undefined
+      ? { reportingManagerId: record.reportingManagerId }
+      : {}),
     department: {
       id: record.department.id,
       name: record.department.name,
@@ -177,6 +268,12 @@ export function toEmployeeSummary(record: EmployeeWithRelations): EmployeeSummar
     departments: assignedDepartments.sort((a, b) =>
       a.isPrimary === b.isPrimary ? a.name.localeCompare(b.name) : a.isPrimary ? -1 : 1,
     ),
+    ...(record.branchAssignments !== undefined
+      ? {
+          primaryBranch,
+          branches: assignedBranches,
+        }
+      : {}),
     isActive: record.user.isActive,
     mustChangePassword: record.user.mustChangePassword,
     mfaEnabled: record.user.mfaEnabled,
@@ -321,6 +418,56 @@ export async function createEmployee(
     }
   }
 
+  let resolvedDesignationName = input.designation ?? '';
+  let resolvedDesignationId: string | null = null;
+  if (input.designationId && hasPrismaModel(prisma, 'designation')) {
+    const desig = await prisma.designation.findFirst({
+      where: { id: input.designationId, companyId: actor.companyId },
+    });
+    if (!desig) {
+      throw new NotFoundError('Designation not found', 'DESIGNATION_NOT_FOUND');
+    }
+    if (!desig.isActive) {
+      throw new ValidationError('Cannot assign an inactive designation', 'INACTIVE_DESIGNATION');
+    }
+    resolvedDesignationId = desig.id;
+    resolvedDesignationName = input.designation ?? desig.name;
+  } else if (input.designation && hasPrismaModel(prisma, 'designation')) {
+    const matchedDesig = await prisma.designation.findFirst({
+      where: {
+        companyId: actor.companyId,
+        name: { equals: input.designation, mode: 'insensitive' },
+        isActive: true,
+      },
+      select: { id: true },
+    });
+    resolvedDesignationId = matchedDesig?.id ?? null;
+  }
+
+  const branchIdsToAssign = Array.from(
+    new Set([
+      ...(input.primaryBranchId ? [input.primaryBranchId] : []),
+      ...(input.branchId ? [input.branchId] : []),
+      ...(input.branchIds ?? []),
+    ]),
+  );
+  const primaryBranchId =
+    input.primaryBranchId ?? input.branchId ?? (branchIdsToAssign.length > 0 ? branchIdsToAssign[0] : null);
+
+  if (branchIdsToAssign.length > 0 && hasPrismaModel(prisma, 'branch')) {
+    const branches = await prisma.branch.findMany({
+      where: { id: { in: branchIdsToAssign }, companyId: actor.companyId },
+    });
+    if (branches.length !== branchIdsToAssign.length) {
+      throw new NotFoundError('One or more branches were not found', 'BRANCH_NOT_FOUND');
+    }
+    for (const b of branches) {
+      if (!b.isActive) {
+        throw new ValidationError(`Cannot assign employee to inactive branch "${b.name}"`, 'INACTIVE_BRANCH');
+      }
+    }
+  }
+
   const temporaryPassword = generateTemporaryPassword();
   const passwordHash = await hashPassword(temporaryPassword);
 
@@ -362,16 +509,28 @@ export async function createEmployee(
         },
       });
 
+      if (input.reportingManagerId) {
+        const managerEmp = await tx.employee.findFirst({
+          where: { id: input.reportingManagerId, companyId: actor.companyId },
+          include: { user: { select: { isActive: true } } },
+        });
+        if (!managerEmp || !managerEmp.user.isActive) {
+          throw new NotFoundError('Active reporting manager employee not found', 'MANAGER_NOT_FOUND');
+        }
+      }
+
       const employee = await tx.employee.create({
         data: {
           companyId: actor.companyId,
           userId: user.id,
           departmentId: primaryDept.id,
           employeeCode,
-          designation: input.designation,
+          ...(resolvedDesignationId ? { designationId: resolvedDesignationId } : {}),
+          designation: resolvedDesignationName,
           bloodGroup: input.bloodGroup,
           photoUrl: input.photoUrl ?? null,
           ...(input.joiningDate !== undefined ? { joiningDate: input.joiningDate } : {}),
+          ...(input.reportingManagerId !== undefined ? { reportingManagerId: input.reportingManagerId } : {}),
           createdById: actor.userId,
           updatedById: actor.userId,
         },
@@ -389,9 +548,24 @@ export async function createEmployee(
         });
       }
 
+      if (branchIdsToAssign.length > 0 && hasPrismaModel(tx, 'employeeBranchAssignment')) {
+        for (const bId of branchIdsToAssign) {
+          await tx.employeeBranchAssignment.create({
+            data: {
+              companyId: actor.companyId,
+              employeeId: employee.id,
+              branchId: bId,
+              isPrimary: bId === primaryBranchId,
+              status: 'ACTIVE',
+              assignedById: actor.userId,
+            },
+          });
+        }
+      }
+
       const hydrated = await tx.employee.findFirst({
         where: { id: employee.id },
-        include: employeeInclude,
+        include: buildEmployeeInclude(prisma),
       });
 
       await recordAuditLog(tx, {
@@ -482,22 +656,16 @@ export async function listEmployees(
     if (!dept) {
       throw new NotFoundError('Department not found', 'DEPARTMENT_NOT_FOUND');
     }
-
-    if (!hasFullCompanyAuthority(actor)) {
-      await assertDepartmentModulePermission(prisma, actor, {
-        departmentId: params.departmentId,
-        moduleCode: 'EMPLOYEES',
-        action: 'READ',
-      });
-    }
-  } else {
-    authorizedDeptIds = await assertActorHasModulePermissionInAnyDepartment(
-      prisma,
-      actor,
-      'EMPLOYEES',
-      'READ',
-    );
   }
+
+  const scope = await resolveActorBranchOrDepartmentScope(prisma, actor, {
+    moduleCode: 'EMPLOYEES',
+    action: 'READ',
+    requestedBranchId: params.branchId,
+    requestedDepartmentId: params.departmentId,
+  });
+  authorizedDeptIds = scope.departmentIds;
+  const authorizedBranchIds = scope.branchIds;
 
   const departmentFilter: Prisma.EmployeeWhereInput = params.departmentId
     ? {
@@ -512,6 +680,18 @@ export async function listEmployees(
             { departmentId: { in: authorizedDeptIds } },
             { employeeDepartments: { some: { departmentId: { in: authorizedDeptIds } } } },
           ],
+        }
+      : {};
+
+  const branchFilter: Prisma.EmployeeWhereInput =
+    authorizedBranchIds !== null
+      ? {
+          branchAssignments: {
+            some: {
+              branchId: { in: authorizedBranchIds },
+              status: 'ACTIVE',
+            },
+          },
         }
       : {};
 
@@ -530,6 +710,9 @@ export async function listEmployees(
   const andClauses: Prisma.EmployeeWhereInput[] = [];
   if (Object.keys(departmentFilter).length > 0) {
     andClauses.push(departmentFilter);
+  }
+  if (Object.keys(branchFilter).length > 0) {
+    andClauses.push(branchFilter);
   }
   if (Object.keys(searchFilter).length > 0) {
     andClauses.push(searchFilter);
@@ -560,7 +743,7 @@ export async function listEmployees(
     prisma.employee.count({ where }),
     prisma.employee.findMany({
       where,
-      include: employeeInclude,
+      include: buildEmployeeInclude(prisma),
       orderBy: { employeeCode: 'asc' },
       skip,
       take: params.limit,
@@ -583,12 +766,13 @@ export async function getEmployeeById(
   actor: AuthContext,
   employeeId: string,
 ): Promise<EmployeeSummary> {
+  const empInclude = buildEmployeeInclude(prisma);
   const employee = await prisma.employee.findFirst({
     where: {
       id: employeeId,
       companyId: actor.companyId,
     },
-    include: employeeInclude,
+    include: empInclude,
   });
 
   if (!employee) {
@@ -596,16 +780,16 @@ export async function getEmployeeById(
   }
 
   if (!hasFullCompanyAuthority(actor) && employee.userId !== actor.userId) {
-    await assertActorHasModulePermissionInAnyDepartment(
-      prisma,
-      actor,
-      'EMPLOYEES',
-      'READ',
-      getEmployeeDepartmentIds(employee),
-    );
+    const candidateBranchIds = (employee as any).branchAssignments?.map((b: any) => b.branchId);
+    await resolveActorBranchOrDepartmentScope(prisma, actor, {
+      moduleCode: 'EMPLOYEES',
+      action: 'READ',
+      candidateBranchIds: candidateBranchIds && candidateBranchIds.length > 0 ? candidateBranchIds : undefined,
+      candidateDepartmentIds: getEmployeeDepartmentIds(employee),
+    });
   }
 
-  return toEmployeeSummary(employee);
+  return toEmployeeSummary(employee as EmployeeWithRelations);
 }
 
 export async function updateEmployee(
@@ -615,12 +799,13 @@ export async function updateEmployee(
   input: UpdateEmployeeInput,
   context?: RequestContext,
 ): Promise<EmployeeSummary> {
+  const empInclude = buildEmployeeInclude(prisma);
   const existing = await prisma.employee.findFirst({
     where: {
       id: employeeId,
       companyId: actor.companyId,
     },
-    include: employeeInclude,
+    include: empInclude,
   });
 
   if (!existing) {
@@ -677,6 +862,23 @@ export async function updateEmployee(
           moduleCode: 'EMPLOYEES',
           action: 'EDIT',
         });
+      }
+    }
+  }
+
+  if (input.designationId !== undefined && hasPrismaModel(prisma, 'designation')) {
+    if (input.designationId !== null) {
+      const desig = await prisma.designation.findFirst({
+        where: { id: input.designationId, companyId: actor.companyId },
+      });
+      if (!desig) {
+        throw new NotFoundError('Designation not found', 'DESIGNATION_NOT_FOUND');
+      }
+      if (!desig.isActive) {
+        throw new ValidationError('Cannot assign an inactive designation', 'INACTIVE_DESIGNATION');
+      }
+      if (input.designation === undefined) {
+        input = { ...input, designation: desig.name };
       }
     }
   }
@@ -755,21 +957,50 @@ export async function updateEmployee(
         }
       }
 
+      if (input.reportingManagerId !== undefined && input.reportingManagerId !== null) {
+        if (input.reportingManagerId === existing.id) {
+          throw new ValidationError('Employee cannot be their own reporting manager', 'SELF_MANAGER_NOT_ALLOWED');
+        }
+        const managerEmp = await tx.employee.findFirst({
+          where: { id: input.reportingManagerId, companyId: actor.companyId },
+          include: { user: { select: { isActive: true } } },
+        });
+        if (!managerEmp || !managerEmp.user.isActive) {
+          throw new NotFoundError('Active reporting manager employee not found', 'MANAGER_NOT_FOUND');
+        }
+        // Prevent circular reporting manager chain
+        const visited = new Set<string>([existing.id]);
+        let cursorId: string | null = managerEmp.id;
+        while (cursorId) {
+          if (visited.has(cursorId)) {
+            throw new ValidationError('Circular reporting manager hierarchy is not allowed', 'CIRCULAR_MANAGER_HIERARCHY');
+          }
+          visited.add(cursorId);
+          const parent: { reportingManagerId: string | null } | null = await tx.employee.findFirst({
+            where: { id: cursorId, companyId: actor.companyId },
+            select: { reportingManagerId: true },
+          });
+          cursorId = parent?.reportingManagerId ?? null;
+        }
+      }
+
       await tx.employee.update({
         where: { id: existing.id },
         data: {
           ...(nextDepartmentIds ? { departmentId: nextPrimaryDepartmentId } : {}),
+          ...(input.designationId !== undefined ? { designationId: input.designationId } : {}),
           ...(input.designation !== undefined ? { designation: input.designation } : {}),
           ...(input.bloodGroup !== undefined ? { bloodGroup: input.bloodGroup } : {}),
           ...(input.photoUrl !== undefined ? { photoUrl: input.photoUrl } : {}),
           ...(input.joiningDate !== undefined ? { joiningDate: input.joiningDate } : {}),
+          ...(input.reportingManagerId !== undefined ? { reportingManagerId: input.reportingManagerId } : {}),
           updatedById: actor.userId,
         },
       });
 
       const employee = await tx.employee.findFirst({
         where: { id: existing.id },
-        include: employeeInclude,
+        include: empInclude,
       });
 
       await recordAuditLog(tx, {
@@ -838,12 +1069,13 @@ export async function setEmployeeActiveStatus(
   isActive: boolean,
   context?: RequestContext,
 ): Promise<EmployeeSummary> {
+  const empInclude = buildEmployeeInclude(prisma);
   const existing = await prisma.employee.findFirst({
     where: {
       id: employeeId,
       companyId: actor.companyId,
     },
-    include: employeeInclude,
+    include: empInclude,
   });
 
   if (!existing) {
@@ -876,7 +1108,7 @@ export async function setEmployeeActiveStatus(
 
     const employee = await tx.employee.findFirst({
       where: { id: existing.id },
-      include: employeeInclude,
+      include: empInclude,
     });
 
     await recordAuditLog(tx, {
@@ -910,12 +1142,13 @@ export async function resetEmployeePassword(
   employee: EmployeeSummary;
   notifications: { emailSent: boolean; smsSent: boolean };
 }> {
+  const empInclude = buildEmployeeInclude(prisma);
   const existing = await prisma.employee.findFirst({
     where: {
       id: employeeId,
       companyId: actor.companyId,
     },
-    include: employeeInclude,
+    include: empInclude,
   });
 
   if (!existing) {
@@ -967,7 +1200,7 @@ export async function resetEmployeePassword(
 
     const employee = await tx.employee.findFirst({
       where: { id: existing.id },
-      include: employeeInclude,
+      include: empInclude,
     });
 
     await recordAuditLog(tx, {

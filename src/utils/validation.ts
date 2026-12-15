@@ -458,6 +458,7 @@ export const createDepartmentSchema = z.object({
   name: z.string().trim().min(2, 'Department name must be at least 2 characters').max(120),
   code: departmentCodeSchema.optional(),
   description: z.string().trim().max(500).optional(),
+  headEmployeeId: uuidSchema.nullable().optional(),
 });
 
 export type CreateDepartmentInput = z.infer<typeof createDepartmentSchema>;
@@ -467,6 +468,7 @@ export const updateDepartmentSchema = z
     name: z.string().trim().min(2, 'Department name must be at least 2 characters').max(120).optional(),
     code: departmentCodeSchema.nullable().optional(),
     description: z.string().trim().max(500).nullable().optional(),
+    headEmployeeId: uuidSchema.nullable().optional(),
     isActive: z.boolean().optional(),
   })
   .refine((data) => Object.values(data).some((v) => v !== undefined), {
@@ -509,15 +511,23 @@ export const createEmployeeSchema = z.preprocess(
       email: emailSchema,
       mobileNumber: mobileSchema,
       address: z.string().trim().min(5, 'Address must be at least 5 characters').max(500),
-      designation: z.string().trim().min(2, 'Position / Designation must be at least 2 characters').max(120),
+      designation: z.string().trim().min(2, 'Position / Designation must be at least 2 characters').max(120).optional(),
+      designationId: uuidSchema.optional(),
       departmentId: uuidSchema.optional(),
       departmentIds: z.array(uuidSchema).min(1).optional(),
+      branchId: uuidSchema.optional(),
+      branchIds: z.array(uuidSchema).min(1).optional(),
+      primaryBranchId: uuidSchema.optional(),
       bloodGroup: bloodGroupSchema,
       photoUrl: photoUrlSchema.optional(),
       joiningDate: optionalIsoDateSchema,
+      reportingManagerId: uuidSchema.nullable().optional(),
     })
     .refine((data) => Boolean(data.departmentId || (data.departmentIds && data.departmentIds.length > 0)), {
       message: 'departmentId or departmentIds is required',
+    })
+    .refine((data) => Boolean(data.designation || data.designationId), {
+      message: 'designation or designationId is required',
     }),
 );
 
@@ -543,11 +553,16 @@ export const updateEmployeeSchema = z.preprocess(
       .min(2, 'Position / Designation must be at least 2 characters')
       .max(120)
       .optional(),
+    designationId: uuidSchema.nullable().optional(),
     departmentId: uuidSchema.optional(),
     departmentIds: z.array(uuidSchema).min(1).optional(),
+    branchId: uuidSchema.optional(),
+    branchIds: z.array(uuidSchema).min(1).optional(),
+    primaryBranchId: uuidSchema.optional(),
     bloodGroup: bloodGroupSchema.optional(),
     photoUrl: photoUrlSchema.nullable().optional(),
     joiningDate: optionalIsoDateSchema,
+    reportingManagerId: uuidSchema.nullable().optional(),
     isActive: booleanFormOrJsonSchema,
   }),
 );
@@ -559,6 +574,7 @@ export const listEmployeesQuerySchema = z.object({
   limit: z.coerce.number().int().positive().max(100).default(20),
   search: z.string().trim().max(120).optional(),
   departmentId: uuidSchema.optional(),
+  branchId: uuidSchema.optional(),
   isActive: booleanQuerySchema,
   designation: z.string().trim().max(120).optional(),
   bloodGroup: bloodGroupSchema.optional(),
